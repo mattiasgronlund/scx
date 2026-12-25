@@ -51,6 +51,10 @@ Rules that follow, until Brett says otherwise:
 - `prototypes/field-device/` (#483) is the one prototype with outside crates: wgpu and what it pulls in, 101
   crates in a lock file of its own, all permissive by their manifests (listed in its README, read
   2026-12-25). No SCX crate depends on it, it is not published, and CI does not build it.
+- `crates/scx-num/src/fmath/exact_exp.rs` is a Rust port of a part of Rattle
+  (<https://github.com/anthropics/rattle>, commit `3237c149`), Apache-2.0, Copyright 2026 Anthropic PBC
+  (read 2026-12-25). It is the one file from that source. Its header records the source files and the
+  changes, and `NOTICE` carries Rattle's notice.
 
 ### Other kernels read for technique (research 60, 66)
 

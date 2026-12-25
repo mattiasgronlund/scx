@@ -21,6 +21,7 @@
 //! the halfway points (`hypot`, `cbrt`, `powf`, `powi`) and rounds those exactly. On the
 //! inputs below the multi-precision path ran for under 0.04% of calls, the tighter
 //! double-double for under 2%.
+//! `exp` alone ends in an exact search (`exact_exp`) that decides every input.
 //! `cos`, `acos` and `cbrt` keep a plain-double fast path ahead of the double-double,
 //! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
 //! and each bound's proof.
@@ -97,6 +98,11 @@
 //! 294 to 305, `sinh` 215 to 238, `cosh` 199 to 216, `tanh` 224 to 244, `cbrt` 123 to
 //! 114, `hypot` 188 to 179, `powf` 444 to 466, `powi` 351 to 368.
 //!
+//! `exp` has had Fushimi's fast path since. MEASURED 2026-12-25 on a Ryzen 9 3900X, one core
+//! pinned, 4,096 random inputs in `[-10, 10]`, best of 200 passes, dependent calls and
+//! independent ones, before and after: 33.5 to 17.8 ns and 18.2 to 10.6 ns on the default
+//! x86-64 target, 34.1 to 18.1 ns and 22.5 to 10.6 ns on `wasm32-wasip1` under wasmtime 49.
+//!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
 //! `compiler_builtins`' own, which picks a hardware or software path at run time (each
@@ -115,6 +121,7 @@ mod big;
 pub(crate) mod dd;
 mod degrees;
 mod erf;
+mod exact_exp;
 mod exp;
 #[cfg(test)]
 mod fast_check;

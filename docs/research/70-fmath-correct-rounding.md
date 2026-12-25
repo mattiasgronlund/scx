@@ -83,6 +83,46 @@ unless marked absolute.
 `sinh` and `tanh` state their error absolutely. The cost of cancellation then shows up as a
 fallback only where it happens.
 
+**12-25: `exp` has a fast path of its own.** It is that of `exp_rn` in Fushimi
+(<https://github.com/mattiasgronlund/fushimi>, commit `2a14f1be`): the reduction
+`x = k ln(2)/4096 + r`, two tables of 64 entries (the second is every other entry of `EXP2_J`),
+a polynomial of degree 4, and a direct test of `lo` against half a gap less `2^-68`.
+
+- **What is proved.** `fast_exp_near_correct` in Fushimi's `rocq/theories/FastExp.v`: a value that
+  this path returns for a finite `x` is `e^x` rounded to nearest. The proof is about a
+  transcription of Fushimi's Rust, which a reader compares with the code. It does not cover the
+  copy here.
+- **A second proof, in Rattle.** A copy of `fast_exp`, `round_near` and `exp` in Rattle is proved
+  correctly rounded for every `x`. The proof is not in this repository, and no script compares the
+  two texts yet. It does not cover three parts of the Rust code: the product without an FMA (wasm
+  uses it), the path outside `[-707, 709]`, and `exact_exp.rs`. The copy calls Rattle's own
+  `exp_nearest` in place of the last two.
+- **What differs.** `fast_exp` counts its steps from `FROM`, not in the low 32 bits, because the
+  Rattle proof needs a count that is never negative. The two forms agree on 20 million inputs and
+  take the same time, on x86-64 and on wasm. `exp` returns infinity at once above 709.7827.., the last `x` with a finite
+  result. Fushimi leaves `(709.7827.., 710)` to its slow phase. NaN results are the one quiet
+  NaN.
+- **What stays.** `exp_core` serves the hyperbolic functions, `exp_m1` and `powf`.
+
+**12-25: the phase after it always decides.** `ziv` returns its last value where 512 bits do not
+decide, so no proof can show that `exp` is always correctly rounded. `exact_exp.rs` takes its
+place for `exp`. It is the search of `exp_nearest` in Rattle
+(<https://github.com/anthropics/rattle>, commit `3237c149`): it compares `e^x` with the points
+halfway between doubles, first in 128 bits, then with up to 16,400 limbs. Those are enough for
+every `x`, by a bound that Rattle proves without a search for worst cases (`exp_apart`: `e^x` is
+no nearer than `2^-1044000` to a double or to such a point). The proofs are about Rattle's code,
+not this copy.
+
+- **Cost.** 3 calls in 100,000 reach it. It takes 0.17 to 0.5 us on x86-64 and 1.6 to 4 us on
+  wasm, also at the vendored worst cases; `accurate::exp` took over 1 us on x86-64.
+  `accurate::exp` stays as the reference of the tests.
+- **Rattle's own estimate is not used.** It has 12 fused multiply-adds. Independent calls in
+  `[-10, 10]` take 4.9 ns with it and 8.4 ns with the path here on `x86-64-v3`, but 29.8 against
+  10.9 ns on the default x86-64 target and 176 against 11.4 ns on wasm.
+- **Seen.** The old and the new `exp` agree bit for bit on random inputs over the domain, on
+  x86-64, `x86-64-v3` and `wasm32-wasip1`, and on the vendored worst cases; so does the exact
+  search on its own. The `exp` row of §6 is of the code before both changes.
+
 ### 4.2 `ln`, `log2`, `log10`
 
 `split`'s reduced logarithm is within `2^-73.5` absolute plus `2^-100` relative everywhere. In the

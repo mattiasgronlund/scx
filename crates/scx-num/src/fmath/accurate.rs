@@ -75,9 +75,8 @@ pub(super) fn expm1(z: Big, p: usize) -> Big {
     }
 }
 
-/// `e^x`, correctly rounded, for finite `x`.
-#[cold]
-#[inline(never)]
+/// `e^x`, correctly rounded, for finite `x`: what the tests hold `exp` to.
+#[cfg(test)]
 pub(super) fn exp(x: f64) -> f64 {
     ziv(C, |p| {
         let (k, t) = exp_parts(Big::from_f64(x, p), p);
