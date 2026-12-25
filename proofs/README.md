@@ -9,6 +9,7 @@ value, ties to even. It ends, and it has no panic and no overflow.
 | Function | Folder | Proved in the Rust form |
 |---|---|---|
 | `exp` | `fmath_exp/` | the fast path; the rare path calls Rattle's own proved `exp_nearest` |
+| `exp2` | `fmath_exp/` | the fast path, with that of `exp`; the rare path calls Rattle's own proved `exp2_nearest` |
 | `cbrt`, `hypot` | `fmath_root/` | all of both, with the exact searches of `fmath/exact_root.rs` |
 
 | Path | What |

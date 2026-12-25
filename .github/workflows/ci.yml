@@ -145,7 +145,7 @@ jobs:
       - run: cargo xtask lint # conflicts, fmt --check, clippy -D warnings, layers, headers (no pin: the derivation records are compared where ../sc-wt/scx-pin is checked out)
       - run: cargo clippy --workspace --all-targets -- -D warnings # every member, difftest too
       - run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' # the lane rules
-      - run: python3 proofs/compare.py # fmath's exp, cbrt and hypot are the texts that proofs/ proves
+      - run: python3 proofs/compare.py # fmath's proved functions are the texts that proofs/ proves
 
   tests:
     needs: [gate, lint]

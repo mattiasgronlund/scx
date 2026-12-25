@@ -50,6 +50,8 @@ EXP = Unit(
         ("lib", "fast_exp"): "exp",
         ("lib", "round_near"): "exp",
         ("lib", "exp"): "exp",
+        ("lib", "by_ln2"): "exp",
+        ("lib", "exp2"): "exp",
     },
     imports={
         "exp": {
@@ -66,10 +68,13 @@ EXP = Unit(
         " { table.get(i).copied().unwrap_or_default() }",
         ("eft", "fma"): FMA_TEXT,
         ("mod", "exp"): "fn exp(x: f64) -> f64 { exp::exp(x) }",
+        ("mod", "exp2"): "fn exp2(x: f64) -> f64 { exp::exp2(x) }",
         ("lib", "row"): "fn row(high: u64, low: u64) -> (Real, Real)"
         " { ( MaybeNan::new(f64::from_bits(high)), MaybeNan::new(f64::from_bits(low)), ) }",
         ("lib", "exp_rare"): "fn exp_rare(x: f64) -> f64"
         " { if x.is_nan() { return f64::NAN; } x.exp_nearest() }",
+        ("lib", "exp2_rare"): "fn exp2_rare(x: f64) -> f64 { if x.is_nan() { return f64::NAN; }"
+        " x.exp2_nearest() }",
     },
     heads={
         "lib": "mod tables; use core::num::MaybeNan; use tables::{EXP2_I, EXP2_J};"
@@ -81,6 +86,8 @@ EXP = Unit(
     not_proved=(
         "of `exp`, the Rust `exp_rare`: `fast_exp_edge`, `round_near_sub`, `round_near_wide` and"
         " `exact_exp.rs` (Rattle's copy calls its own proved `exp_nearest`)",
+        "of `exp2`, the Rust `exp2_rare`: the same functions and `accurate.rs` (Rattle's copy calls"
+        " its own proved `exp2_nearest`)",
     ),
 )
 

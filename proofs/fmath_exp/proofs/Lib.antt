@@ -13,17 +13,21 @@ mod Reduced
 mod Joined
 mod Fast
 mod Top
+mod Two
 from Rattle.fmath_exp.crate.proofs.Fast use is_count, it, large_word, in_table, masked, returned
 from Rattle.fmath_exp.specs.Tables use exp2_i, exp2_j
 from Prim.Native.Nat use bit_and, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
-from Rattle.core.specs.Numbers.Elementary use Nearest64, exp
+from Rattle.core.specs.Numbers.Elementary use Nearest64, exp, exp2
 from RattleIeee.Compare use lt
 from std.Bool use true
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.fmath_exp.crate.proofs.Top use decided, exponent, near_zero, of_nan, tiny, zero_little
 from Rattle.fmath_exp.specs use IsNear
 from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit
+use Rattle.fmath_exp.crate.proofs.Two as Two
 from Rattle.fmath_exp.crate.needs use
+    by_ln2-returns-goal, exp2-fast_exp-requires-goal, exp2-returns-goal, exp2-returns-in-Some-goal,
+    exp2-round_near-requires-goal, exp2_rare-returns-goal, exp2_rare-returns-then-is_nan-goal,
     exp-fast_exp-requires-goal, exp-returns-goal, exp-returns-in-Some-goal, exp-returns-then-abs-TINY_EXP-goal,
     exp-round_near-requires-goal, exp_rare-returns-goal, exp_rare-returns-then-is_nan-goal,
     fast_exp-returns-else-LEAST-zh-goal, fast_exp-overflow_sub-n-goal, fast_exp-cast-n-goal, fast_exp-in_bounds-value-goal, fast_exp-cast-n-2-goal, fast_exp-in_bounds-value-2-goal, fast_exp-cast-result-goal, fast_exp-overflow_sub-result-goal, fast_exp-returns-goal,
@@ -148,3 +152,36 @@ exp_rare-returns known = known.exp_nearest.ensures.value
 
 pub exp_rare-returns-then-is_nan {𝓁} : exp_rare-returns-then-is_nan-goal {𝓁}
 exp_rare-returns-then-is_nan known = of_nan known.args.x _ grind_qf refl
+
+pub by_ln2-returns {𝓁} : by_ln2-returns-goal {𝓁}
+by_ln2-returns known = grind_qf
+
+pub exp2-fast_exp-requires {𝓁} : exp2-fast_exp-requires-goal {𝓁}
+exp2-fast_exp-requires known =
+    Two.little known.new-z.result known.new-z.range.0 known.if-LEAST_EXP2-z.is known.if-z-MOST_EXP2.is
+      known.by_ln2-zh.result known.by_ln2-zh.ensures.value
+
+pub exp2-round_near-requires {𝓁} : exp2-round_near-requires-goal {𝓁}
+exp2-round_near-requires known =
+    exponent known.in-Some.field-0.0 known.in-Some.field-0.1 known.by_ln2-zh.result.0 known.by_ln2-zh.result.1
+      known.in-Some.field-0.2
+      (subst (IsNear known.by_ln2-zh.result.0 known.by_ln2-zh.result.1) known.in-Some.is known.fast_exp.ensures.value)
+
+pub exp2-returns-in-Some {𝓁} : exp2-returns-in-Some-goal {𝓁}
+exp2-returns-in-Some known =
+    subst (Nearest64 (exp2 known.args.x)) (sym known.from_bits.ensures.value)
+      (Two.decided known.new-z.result known.new-z.range.0 known.if-LEAST_EXP2-z.is known.if-z-MOST_EXP2.is
+        known.args.x known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some-round_near.field-0
+        known.in-Some.field-0.2 known.to_bits.result known.by_ln2-zh.result
+        (sym known.new-z.ensures.value) known.by_ln2-zh.ensures.value
+        (subst (IsNear known.by_ln2-zh.result.0 known.by_ln2-zh.result.1) known.in-Some.is known.fast_exp.ensures.value)
+        (sym known.round_near.ensures.value ∙ known.in-Some-round_near.is) known.to_bits.ensures.value)
+
+pub exp2-returns {𝓁} : exp2-returns-goal {𝓁}
+exp2-returns known = known.exp2_rare.ensures.value
+
+pub exp2_rare-returns {𝓁} : exp2_rare-returns-goal {𝓁}
+exp2_rare-returns known = known.exp2_nearest.ensures.value
+
+pub exp2_rare-returns-then-is_nan {𝓁} : exp2_rare-returns-then-is_nan-goal {𝓁}
+exp2_rare-returns-then-is_nan known = Two.of_nan known.args.x _ grind_qf refl

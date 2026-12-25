@@ -40,7 +40,7 @@ from reals.Solver.Ring use rat-neg
 from std.List use List, [], ◌∷◌
 from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
 
-lifted_size : (a c : ℚ) → Q.abs a ≤ℚ c → rat {R = ℝ} a ≤± rat c
+pub lifted_size : (a c : ℚ) → Q.abs a ≤ℚ c → rat {R = ℝ} a ≤± rat c
 lifted_size a c h =
     let p : a ≤ℚ c = Rat.lin (h & Ord.≤-abs ℚ_algebra a) (reify atom) unfold follows in tt in
     let q : Q.neg a ≤ℚ c = Rat.lin (h & Ord.neg-≤-abs ℚ_algebra a) (reify atom) unfold follows in tt in
@@ -146,7 +146,7 @@ pub joined : (x r k a b s : ℚ) (e i j : ℕ)
     → (Q.𝟘 ≤ℚ a) × (a ≤ℚ 102 // 100)
     → (Q.𝟘 ≤ℚ b) × (b ≤ℚ nat 2)
     → Q.abs (s -ℚ taylor r *ℚ (a *ℚ b)) ≤ℚ 1 // (2 ^ 69)
-    → rat {R = ℝ} s * rat (power e) - exp (rat x) ≤± rat (1 // (2 ^ 68)) * rat (power e)
+    → rat {R = ℝ} s * rat (power e) - exp (rat x) ≤± rat (3 // (2 ^ 70)) * rat (power e)
 joined x r k a b s e i j left count size split A B a_in b_in near =
     let P : ℝ = rat (power e) in
     let positive : 𝟘 ≤ P = Real.rat_mono Q.𝟘 _ (Rat.lin (power-pos e) (reify atom) unfold follows in tt) in
@@ -193,7 +193,7 @@ joined x r k a b s e i j left count size split A B a_in b_in near =
     let m₄ = ≤±-mul _ _ _ _ u₂ inner in
     let n = lifted _ _ _ near in
     let parts = of_≡ (Real.rat-mul (taylor r) (a *ℚ b)) & multiple T (of_≡ (Real.rat-mul a b)) in
-    let last : rat s - u * (f * c) ≤± rat (1 // (2 ^ 68)) =
+    let last : rat s - u * (f * c) ≤± rat (3 // (2 ^ 70)) =
       (lin (n & parts & m₁ & m₄) (reify atom) unfold follows in tt,
         lin (n & parts & m₁ & m₄) (reify atom) unfold follows in tt) in
     let m₅ = ≤±-mul _ _ _ _ last (≤±_self P positive) in

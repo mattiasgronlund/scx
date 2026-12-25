@@ -24,6 +24,11 @@ const P4: Real = MaybeNan::new(f64::from_bits(0x3fa5_5555_5555_5555));
 const SHIFTER: Real = 6_755_399_441_055_744.0;
 /// The bits of `SHIFTER`, less `4096 * 1200`.
 const FROM: u64 = 0x4338_0000_0000_0000 - 4_915_200;
+const LN2_HIGH: Real = MaybeNan::new(f64::from_bits(0x3fe6_2e42_fefa_39ef));
+const LN2_LOW: Real = MaybeNan::new(f64::from_bits(0x3c7a_bc9e_3b39_803f));
+/// Between these, `x ln(2)` is in the range of [`fast_exp`].
+const LEAST_EXP2: Real = -1019.0;
+const MOST_EXP2: Real = 1022.0;
 const NEAR1: Real = MaybeNan::new(f64::from_bits(0x3c9f_ffc0_0000_0000));
 const NEAR0: Real = MaybeNan::new(f64::from_bits(0x3c8f_ff80_0000_0000));
 
@@ -141,4 +146,44 @@ fn exp_rare(x: f64) -> f64
         return f64::NAN;
     }
     x.exp_nearest()
+}
+
+/// `x ln(2)` as a high and a low part.
+#[total]
+#[inline]
+fn by_ln2(x: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.by_ln2 x }
+{
+    let high = x * LN2_HIGH;
+    (high, two_prod_err(x, LN2_HIGH, high) + x * LN2_LOW)
+}
+
+/// `2^x`, the nearest `f64` for every argument.
+#[total]
+#[inline]
+pub fn exp2(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.exp2 x) result }
+{
+    let z = Real::new(x);
+    if LEAST_EXP2 <= z && z <= MOST_EXP2 {
+        let (zh, zl) = by_ln2(z);
+        if let Some((h, l, e)) = fast_exp(zh, zl) {
+            if let Some(r) = round_near(h, l, e) {
+                return f64::from_bits(r.to_bits());
+            }
+        }
+    }
+    exp2_rare(x)
+}
+
+/// [`exp2`] where its rounding test fails and outside `[-1019, 1022]`.
+#[total]
+#[inline(never)]
+fn exp2_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.exp2 x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.exp2_nearest()
 }

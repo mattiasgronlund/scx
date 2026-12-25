@@ -104,6 +104,11 @@ a polynomial of degree 4, and a direct test of `lo` against half a gap less `2^-
   slow phase. NaN results are the one quiet NaN.
 - **What stays.** `exp_core` serves the hyperbolic functions, `exp_m1` and `powf`.
 
+**12-25: `exp2` uses the same path.** `by_ln2` gives `x ln(2)` in two parts, within `2^-90`, and
+`fast_exp` takes both. Its bound is `3 2^-70`, so the test for `2^-68` has room for that error. The copy
+of `exp2` in Rattle is proved as that of `exp` is, and it has the same limits. Outside
+`[-1019, 1022]` the Rust code uses `fast_exp_edge`. Where a test fails, `accurate::exp2` decides.
+
 **12-25: the phase after it always decides.** `ziv` returns its last value where 512 bits do not
 decide, so no proof can show that `exp` is always correctly rounded. `exact_exp.rs` takes its
 place for `exp`. It is the search of `exp_nearest` in Rattle

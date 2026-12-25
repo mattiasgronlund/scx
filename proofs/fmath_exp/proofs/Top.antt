@@ -4,6 +4,7 @@ from Prim.Native.Nat use ℕ, ◌^◌
 use Rattle.fmath_exp.specs.Model as model
 from Rattle.fmath_exp.specs use IsExponent, IsLittle, IsNear, real
 from Rattle.fmath_exp.crate.proofs.Decided use plain, result_good, rounds, snaps
+from Rattle.fmath_exp.crate.proofs.Scaled use power-pos
 from Rattle.core.specs.Numbers.Elementary use Nearest64
 use Rattle.core.specs.Numbers.Elementary as elementary
 from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit
@@ -24,7 +25,7 @@ from RattleIntegers.Integer use ℤ
 from reals.Analysis.Exp use exp, exp_lower, exp_upper
 from reals.Dedekind use ℝ
 from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
-from reals.Field.CompleteField use ◌*◌, ◌+◌, ◌≤±◌, ◌≤◌
+from reals.Field.CompleteField use ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
 use reals.Rational.Rat as Q
 from reals.Rational.Rat use nat, ℚ, ◌//◌, ◌+◌ as ◌+ℚ◌, ◌≤◌ as ◌≤ℚ◌, ◌<◌ as ◌<ℚ◌
 from reals.Rational.RatLaws use leb→≤, ℚ_algebra, ≤_antisymm
@@ -46,7 +47,7 @@ closed :
 unfolding tests
 closed = (((tt, tt), ≤_antisymm _ _ tt tt), ((tt, tt), ≤_antisymm _ _ tt tt), ≤_antisymm _ _ tt tt)
 
-same_unless_nan : (x z : Float) → IsFinite z → canonicalize x ≡ z → x ≡ z
+pub same_unless_nan : (x z : Float) → IsFinite z → canonicalize x ≡ z → x ≡ z
 same_unless_nan (nan _ _ _) z finite same = absurd (subst IsFinite (sym same) finite)
 same_unless_nan (inf _) _ _ same = same
 same_unless_nan (fin _ _ _) _ _ same = same
@@ -103,18 +104,26 @@ near_zero x z same test =
       (subst (λ w. Rounds binary64 (exp (real (val w))) model.one) (sym is)
         (one_rounds (val z) (Rat.lin (less & size & c) (reify atom) unfold follows in tt)))
 
+-- The test decides for an error of 2 ^ -68.
+pub weaker : (v y : ℝ) (p : ℚ) → Q.𝟘 <ℚ p
+    → v - y ≤± real (3 // (2 ^ 70)) * real p
+    → v - y ≤± real (1 // (2 ^ 68)) * real p
+weaker v y p positive h =
+    let P = Real.rat_mono Q.𝟘 p (Rat.lin positive (reify atom) unfold follows in tt) in
+    (lin (h & P) (reify atom) unfold follows in tt, lin (h & P) (reify atom) unfold follows in tt)
+
 pub decided : (x z h l r : Float) (e : ℤ) (bits : ℕ)
     → canonicalize x ≡ z
     → IsNear z (lit 0) (some (h, l, e))
     → model.round_near h l e ≡ some r
     → model.from_bits bits ≡ r
     → Nearest64 (elementary.exp x) (of_bits binary64 bits)
-decided x z h l r e bits same (n, Z, is, (lo, hi), (H, L), (least, most), near) done back =
+decided x z h l r e bits same (n, Z, is, (lo, hi), (H, L), (least, most, _), near) done back =
     let R = result_good h H least l L most e n is lo hi r done in
     let (_, _, zero) = closed in
     let value : val z +ℚ val (lit 0) ≡ val z = Rat.lin zero (reify atom) unfold follows in tt in
     let at = same_unless_nan x z Z.0 same in
-    let there = rounds h H least l L most e n is lo hi (exp (real (val z +ℚ val (lit 0)))) near r done in
+    let there = rounds h H least l L most e n is lo hi (exp (real (val z +ℚ val (lit 0)))) (weaker _ _ _ (power-pos n) near) r done in
     let moved : Rounds binary64 (exp (real (val z))) r =
       subst (λ q. Rounds binary64 (exp (real q)) r) value there in
     of_finite x _ (subst IsFinite (sym at) Z.0)

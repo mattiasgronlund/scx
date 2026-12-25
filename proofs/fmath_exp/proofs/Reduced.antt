@@ -57,13 +57,13 @@ closed =
       ((tt, tt), ≤_antisymm _ _ tt tt), ((tt, tt), ≤_antisymm _ _ tt tt), (tt, tt), tt,
       (≤_antisymm _ _ tt tt, ≤_antisymm _ _ tt tt), (≤_antisymm _ _ tt tt, ≤_antisymm _ _ tt tt))
 
-sides : (x m : ℚ) → abs x ≤ m → (x ≤ m) × (neg m ≤ x)
+pub sides : (x m : ℚ) → abs x ≤ m → (x ≤ m) × (neg m ≤ x)
 sides x m h =
     (lin (h & Ord.≤-abs ℚ_algebra x) (reify atom) unfold follows in tt,
       lin (h & Ord.neg-≤-abs ℚ_algebra x) (reify atom) unfold follows in tt)
 
 -- One rounding of a number of this size.
-off : (q m : ℚ) → abs q ≤ m → abs (fl binary64 q - q) ≤ 1 // (2 ^ 53) * m + 1 // (2 ^ 200)
+pub off : (q m : ℚ) → abs q ≤ m → abs (fl binary64 q - q) ≤ 1 // (2 ^ 53) * m + 1 // (2 ^ 200)
 off q m h =
     let (lo, hi) = fl_error binary64 q in
     let (_, _, _, _, _, (u, v), _, _, _) = closed in

@@ -2,14 +2,15 @@
 //! `exp` and `exp2`, and the double-double exponential that `powf` and the hyperbolic
 //! functions build on.
 //!
-//! `exp` has a fast path of its own ([`fast_exp`]); the rest share [`exp_core`].
+//! `exp` and `exp2` share a fast path of their own ([`fast_exp`]); the rest share
+//! [`exp_core`].
 //!
 //! Reduction there: `x = k ln(2)/128 + r` with `k` an integer and `|r| <= ln(2)/256`, so
 //! `e^x = 2^(k/128) e^r`; the table holds `2^(j/128)` for `j = k mod 128` as a
 //! double-double, and `e^r - 1` is a polynomial to `r^6` (truncation below `2^-71`).
 
-use super::dd::{at, pow2, round_int, round_scaled_or, scale};
-use super::tables::{EXP2_I, EXP2_J, INV_LN2_128, LN2, LN2_128_HI, LN2_128_LO};
+use super::dd::{at, pow2, round_int, scale};
+use super::tables::{EXP2_I, EXP2_J, INV_LN2_128, LN2_128_HI, LN2_128_LO};
 use super::{accurate, exact_exp};
 use crate::eft::{fast_two_sum, two_prod, two_prod_err, two_sum};
 
@@ -52,8 +53,9 @@ pub(super) fn exp_core(xh: f64, xl: f64) -> ((f64, f64), i32) {
 //
 // One expression differs from Fushimi's: `fast_exp` counts its steps from `FROM`, not in the
 // low 32 bits. With it, a copy of `fast_exp`, `round_near` and `exp` in Rattle is proved
-// correctly rounded for every `x`, with an FMA and with Rattle's own search for the rest. It is
-// in `proofs/` at the root; `proofs/compare.py` refuses a change here that is not made there.
+// correctly rounded for every `x`, with an FMA and with Rattle's own search for the rest, and so
+// is a copy of `exp2`, which gives `fast_exp` the argument `x ln(2)` in two parts. They are in
+// `proofs/` at the root; `proofs/compare.py` refuses a change here that is not made there.
 //
 // The reduction and the split into two tables are those of CORE-MATH's `exp` (P. Zimmermann
 // et al., `src/binary64/exp/exp.c`, MIT licence); no constant or table is copied from it.
@@ -232,8 +234,42 @@ fn exp_rare(x: f64) -> f64 {
 /// (`hi` is positive): `2^-67`, twice the bound.
 pub(super) const EXP_ERR: f64 = 6.776263578034403e-21; // 2^-67
 
+/// `ln(2)`, high and low.
+const LN2_HIGH: f64 = f64::from_bits(0x3fe6_2e42_fefa_39ef);
+const LN2_LOW: f64 = f64::from_bits(0x3c7a_bc9e_3b39_803f);
+/// Between these, `x ln(2)` is in the range of [`fast_exp`].
+const LEAST_EXP2: f64 = -1019.0;
+const MOST_EXP2: f64 = 1022.0;
+
+/// `x ln(2)` as a high and a low part, within `2^-95`, for `|x| <= 1100`.
+#[inline]
+fn by_ln2(x: f64) -> (f64, f64) {
+    let high = x * LN2_HIGH;
+    (high, two_prod_err(x, LN2_HIGH, high) + x * LN2_LOW)
+}
+
 /// `2^x`.
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
 pub(super) fn exp2(x: f64) -> f64 {
+    if LEAST_EXP2 <= x && x <= MOST_EXP2 {
+        let (zh, zl) = by_ln2(x);
+        if let Some((h, l, e)) = fast_exp(zh, zl)
+            && let Some(r) = round_near(h, l, e)
+        {
+            return r;
+        }
+    }
+    exp2_rare(x)
+}
+
+/// [`exp2`] where its rounding test fails and outside `[-1019, 1022]`.
+#[cold]
+#[inline(never)]
+fn exp2_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
@@ -243,13 +279,15 @@ pub(super) fn exp2(x: f64) -> f64 {
     if x < -1076.0 {
         return 0.0;
     }
-    // x = k/128 + f exactly, |f| <= 1/256; then r = f ln(2) as a double-double.
-    let k = round_int(x * 128.0);
-    let f = x - k * (1.0 / 128.0);
-    let (rh, e) = two_prod(f, LN2.0);
-    let (rh, rl) = fast_two_sum(rh, e + f * LN2.1);
-    let ((hi, lo), m) = exp_reduced(k as i32, rh, rl);
-    round_scaled_or(hi, lo, EXP_ERR, m, || accurate::exp2(x))
+    if !(LEAST_EXP2..=MOST_EXP2).contains(&x) {
+        let (zh, zl) = by_ln2(x);
+        if let Some((h, l, e)) = fast_exp_edge(zh, zl)
+            && let Some(r) = round_near_wide(h, l, e)
+        {
+            return r;
+        }
+    }
+    accurate::exp2(x)
 }
 
 #[cfg(test)]
@@ -298,9 +336,39 @@ mod tests {
             .for_each(check);
     }
 
+    /// `exp2` against the multi-precision `accurate::exp2`, bit for bit, over the whole domain,
+    /// at the ends of the ranges and on the hard cases if given.
+    fn run_exp2(n: u64) {
+        let check = |x: f64| {
+            let (got, want) = (exp2(x), accurate::exp2(x));
+            assert_eq!(got.to_bits(), want.to_bits(), "exp2({x:e})");
+        };
+        let mut r = Rng::new(0x0e5b_f0c6);
+        for _ in 0..n {
+            check(uniform(&mut r, LEAST_EXP2, MOST_EXP2));
+        }
+        for _ in 0..n / 4 {
+            check(uniform(&mut r, -1076.0, LEAST_EXP2));
+            check(uniform(&mut r, MOST_EXP2, 1024.0));
+            check(log_uniform(&mut r, -60.0, 9.0));
+        }
+        for end in [-1076.0, -1075.0, -1074.0, -1022.0, LEAST_EXP2, MOST_EXP2] {
+            (-200..=200).for_each(|k| check(ulps(end, k)));
+        }
+        (-200..0).for_each(|k| check(ulps(1024.0, k)));
+        hard_cases("exp2")
+            .into_iter()
+            .filter(|x| (-1076.0..1024.0).contains(x))
+            .for_each(check);
+        assert_eq!(exp2(1024.0), f64::INFINITY);
+        assert_eq!(exp2(-1077.0).to_bits(), 0);
+        assert!(exp2(f64::NAN).is_nan());
+    }
+
     #[test]
     fn fast_path_changes_no_bit() {
         run(count(20_000));
+        run_exp2(count(20_000));
     }
 
     #[test]

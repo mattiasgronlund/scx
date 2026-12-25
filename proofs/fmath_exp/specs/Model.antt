@@ -67,3 +67,9 @@ estimate zh zl a1h a1l a2h a2l =
     let one_more = fast_two_sum one rh in
     let both = kernel rh (rest_low zh zl) one_more.0 one_more.1 a1h a1l a2h a2l in
     fast_two_sum both.0 both.1
+
+-- `x ln 2`, high and low.
+abbrev pub by_ln2 : (x : Float) → Float × Float
+by_ln2 x =
+    let high = x * lit 0x3fe62e42fefa39ef in
+    (high, two_prod_err x (lit 0x3fe62e42fefa39ef) high + x * lit 0x3c7abc9e3b39803f)

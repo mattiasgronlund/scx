@@ -1,4 +1,4 @@
-//! Prints `exp` and `cbrt` of 200,000 arguments as bits, and `hypot` of each one and the argument before it, to
+//! Prints `exp`, `exp2` and `cbrt` of 200,000 arguments as bits, and `hypot` of each one and the argument before it, to
 //! compare with the Rust code.
 
 #[unconfined]
@@ -18,9 +18,10 @@ fn main() {
         };
         let (x, y) = (f64::from_bits(bits), f64::from_bits(last));
         println!(
-            "{:016x} {:016x} {:016x} {:016x}",
+            "{:016x} {:016x} {:016x} {:016x} {:016x}",
             bits,
             fmath_exp::exp(x).to_bits(),
+            fmath_exp::exp2(x).to_bits(),
             fmath_root::cbrt(x).to_bits(),
             fmath_root::hypot(x, y).to_bits()
         );

@@ -191,8 +191,9 @@ mod _ (zh zl : Float) (fit : T (fits binary64 zh)) (low : le least zh ≡ true) 
         let (g₃, g₄) = sizes (val b₂) in
         (e, Z, grind_qf, (omega only (parts, inside, i_in, j_in), omega only (parts, inside)), F.good,
           (lin (e₂ & F.near & whole_size & m₂ & K.main & product & q₂ & K.small) (reify atom) unfold follows in tt,
-            lin (e₁ & F.near & whole_size & p₁ & K.most & q₁ & K.small) (reify atom) unfold follows in tt),
-          subst (λ z. real z *ᵣ real (power e) -ᵣ exp (real (val zh + val zl)) ≤±ᵣ real (1 // (2 ^ 68)) *ᵣ real (power e)) (sym final)
+            lin (e₁ & F.near & whole_size & p₁ & K.most & q₁ & K.small) (reify atom) unfold follows in tt,
+            lin (final & p₁ & K.most & q₁ & K.small) (reify atom) unfold follows in tt),
+          subst (λ z. real z *ᵣ real (power e) -ᵣ exp (real (val zh + val zl)) ≤±ᵣ real (3 // (2 ^ 70)) *ᵣ real (power e)) (sym final)
             (joined (val zh + val zl) (val rh + val rl) k (val a₁ + val a₂) (val b₁ + val b₂)
               (val ph + val lo) e i j
               (Ord.abs-≤ ℚ_algebra _ _ (lin (hi & w₂ & r.low) (reify atom) unfold follows in tt)
