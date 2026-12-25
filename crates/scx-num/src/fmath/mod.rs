@@ -21,7 +21,8 @@
 //! the halfway points (`hypot`, `cbrt`, `powf`, `powi`) and rounds those exactly. On the
 //! inputs below the multi-precision path ran for under 0.04% of calls, the tighter
 //! double-double for under 2%.
-//! `exp` alone ends in an exact search (`exact_exp`) that decides every input.
+//! `exp` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides every
+//! input. `proofs/` holds the proofs of the two.
 //! `cos`, `acos` and `cbrt` keep a plain-double fast path ahead of the double-double,
 //! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
 //! and each bound's proof.
@@ -102,6 +103,9 @@
 //! pinned, 4,096 random inputs in `[-10, 10]`, best of 200 passes, dependent calls and
 //! independent ones, before and after: 33.5 to 17.8 ns and 18.2 to 10.6 ns on the default
 //! x86-64 target, 34.1 to 18.1 ns and 22.5 to 10.6 ns on `wasm32-wasip1` under wasmtime 49.
+//! `hypot` lost its scaling and its longer sum the same day, measured the same way with both
+//! arguments in `[-10, 10]`: 30.0 to 17.2 ns and 17.4 to 9.3 ns, 36.6 to 21.0 ns and 25.6 to
+//! 12.2 ns.
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -122,6 +126,7 @@ pub(crate) mod dd;
 mod degrees;
 mod erf;
 mod exact_exp;
+mod exact_root;
 mod exp;
 #[cfg(test)]
 mod fast_check;

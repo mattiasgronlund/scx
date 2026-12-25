@@ -1,10 +1,10 @@
 // Written for solidcorex. Apache-2.0.
 //! `cbrt` and `hypot`.
 
-use super::accurate;
 use super::dd;
 use super::tables::{CBRT2, CBRT4};
-use crate::eft::{fast_two_sum, two_prod};
+use super::{accurate, exact_root};
+use crate::eft::{fast_two_sum, two_prod, two_prod_err};
 
 /// `cbrt(x)`: `x = 2^(3q + r) m` with `m` in `[1, 2)`, and `cbrt(m 2^r)` from
 /// [`fast_cbrt`] when its rounding test passes, else from [`cbrt_dd`] when its test
@@ -113,35 +113,86 @@ fn fast_cbrt(m: f64, r: i32) -> (f64, f64) {
     fast_two_sum(y0, y0 * (t * p))
 }
 
+/// `2^-90` and `2^300`, the longer sides that [`diagonal`] takes.
+const SHORTEST: f64 = f64::from_bits(0x3a50_0000_0000_0000);
+const LONGEST: f64 = f64::from_bits(0x52b0_0000_0000_0000);
+/// `2^600` and `2^-600`: times one of them, any other side has a square clear of overflow and
+/// of underflow.
+const UP: f64 = f64::from_bits(0x6570_0000_0000_0000);
+const DOWN: f64 = f64::from_bits(0x1a70_0000_0000_0000);
+/// `1 + 65 2^-18`, the margin of [`hypot`]'s rounding test for a relative error of `2^-66`.
+const CLEAR: f64 = f64::from_bits(0x3ff0_0104_0000_0000);
+
+/// `sqrt(long^2 + short^2)` as `(h, l)` with `h = fl(h + l)`, within `2^-66` of it relative,
+/// for `0 <= short <= long` and `long` in `[2^-90, 2^300]`. Fushimi's `hypot_dd` without its
+/// scaling, and with the last step of Rattle's `estimate::hypot` (`NOTICE`).
+#[inline]
+fn diagonal(long: f64, short: f64) -> (f64, f64) {
+    let a = long * long;
+    let b = short * short;
+    let ae = two_prod_err(long, long, a);
+    let be = two_prod_err(short, short, b);
+    let (s, e) = fast_two_sum(a, b);
+    let root = s.sqrt();
+    // s - root^2 exactly: the remainder of a square root is a double.
+    let p = root * root;
+    let left = (s - p) - two_prod_err(root, root, p);
+    let rest = left + (e + ae + be);
+    // Newton's step; its division does not wait for the rest.
+    fast_two_sum(root, rest * (0.5 / root))
+}
+
 /// `sqrt(x^2 + y^2)` without overflow or underflow on the way, correctly rounded: the
-/// double-double root when its test ([`HYPOT_ERR`]) passes, else the exact search (also
-/// for exact midpoints).
+/// double-double root of [`diagonal`] when its rounding test passes, else [`hypot_rare`].
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
 pub(super) fn hypot(x: f64, y: f64) -> f64 {
     let (a, b) = (x.abs(), y.abs());
+    let (long, short) = if a > b { (a, b) } else { (b, a) };
+    // A NaN fails the range as `long`, and the rounding test as `short`.
+    if SHORTEST <= long && long <= LONGEST {
+        let (h, l) = diagonal(long, short);
+        if h + l * CLEAR == h {
+            return h;
+        }
+    }
+    hypot_rare(a, b)
+}
+
+/// [`hypot`] of the sizes `a` and `b`, where its rounding test fails and outside its range: the
+/// exact search, which also decides ties.
+#[cold]
+#[inline(never)]
+fn hypot_rare(a: f64, b: f64) -> f64 {
     if a == f64::INFINITY || b == f64::INFINITY {
         return f64::INFINITY;
     }
     if a.is_nan() || b.is_nan() {
         return f64::NAN;
     }
-    let (mn, mx) = if a > b { (b, a) } else { (a, b) };
-    // Below 2^-60 of the larger, the smaller changes nothing (and covers mn == 0): the
-    // root is mx (1 + t^2/2) with t^2/2 below 2^-120, short of the half-gap above mx
-    // (2^-54 mx, or 2^-1075 for an mx below 2^-962, where the product may round).
-    if mn <= mx * dd::pow2(-60) {
-        return mx;
+    let (long, short) = if a > b { (a, b) } else { (b, a) };
+    if long == 0.0 {
+        return 0.0;
     }
-    // Keep the squares and their error terms inside the normal range.
-    let k = dd::exponent(mx);
-    let s = if (-450..=450).contains(&k) { 0 } else { -k };
-    let (sx, sn) = (dd::scale(mx, s), dd::scale(mn, s));
-    let sum = dd::add(two_prod(sx, sx), two_prod(sn, sn));
-    let (h, l) = dd::sqrt(sum);
-    // Unscaled, the root lies in [2^-450, 2^452): h is the result when the test passes.
-    if s == 0 && dd::rounds_to_hi(h, l, HYPOT_TEST) {
-        return h;
-    }
-    hypot_slow(x, y, s, h, l)
+    // The guess is within a double or two. The search is right from any guess, but from a far
+    // one it does not end in any useful time.
+    let (up, down) = if long > LONGEST {
+        (DOWN, UP)
+    } else if long < SHORTEST {
+        (UP, DOWN)
+    } else {
+        (1.0, 1.0)
+    };
+    let (h, _) = diagonal(long * up, short * up);
+    let guess = (h * down).to_bits();
+    f64::from_bits(exact_root::diagonal(
+        long.to_bits() * 2,
+        short.to_bits() * 2,
+        guess,
+    ))
 }
 
 /// The unit vector `(x, y) / sqrt(x^2 + y^2)`, each component correctly rounded (to nearest,
@@ -193,29 +244,14 @@ pub(crate) fn unit2(x: f64, y: f64) -> (f64, f64) {
     (ux.copysign(x), uy.copysign(y))
 }
 
-/// The relative error of [`unit2`]'s double-double quotient, twice its bound of `2^-99`: the
-/// root as [`HYPOT_ERR`] states (within `2^-103` of the true root), and the division's
-/// correction step (its residual exact to `2^-106`, the root's low part and the final
-/// division adding below `2^-104`).
+/// The relative error of [`unit2`]'s double-double quotient, twice its bound of `2^-99`.
+///
+/// The root is within `2^-103`: the squares are exact, their sum (both positive) within
+/// `2^-104`, and the root's Newton step from a correctly rounded `sqrt` within `2^-104` more
+/// (its residual is exact to `2^-106` of the sum, the correction's division and the step's
+/// truncation, below `2^-108`, add little). The division's correction step adds below `2^-104`
+/// (its residual exact to `2^-106`, the root's low part and the final division).
 const UNIT_ERR: f64 = 3.155_443_620_884_047_2e-30; // 2^-98
-
-/// [`hypot`]'s scaled roots, and the exact search when the test fails.
-#[inline(never)]
-fn hypot_slow(x: f64, y: f64, s: i32, h: f64, l: f64) -> f64 {
-    dd::round_scaled_or(h, l, HYPOT_ERR, -s, || {
-        accurate::hypot_exact(x.abs(), y.abs(), dd::round_scaled(h, l, -s))
-    })
-}
-
-/// The relative error of [`hypot`]'s double-double root, twice its bound of `2^-99`:
-/// the squares are exact, their sum (both positive) within `2^-104`, and the root's
-/// Newton step from a correctly rounded `sqrt` within `2^-104` more (its residual is
-/// exact to `2^-106` of the sum, the correction's division and the step's truncation,
-/// below `2^-108`, add little), all well inside `2^-99`.
-const HYPOT_ERR: f64 = 3.155_443_620_884_047_2e-30; // 2^-98
-
-/// [`HYPOT_ERR`] as [`dd::round_or`] takes it.
-const HYPOT_TEST: f64 = 1.0 + HYPOT_ERR * 18_014_398_509_481_984.0;
 
 #[cfg(test)]
 mod tests {

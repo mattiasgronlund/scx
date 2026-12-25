@@ -936,9 +936,9 @@ pub(super) fn powi(x: f64, n: i32) -> f64 {
 /// The double nearest `sqrt(a^2 + b^2)`, given `r` within one ulp of it, for finite
 /// nonnegative `a` and `b` (not both zero): `r` moved to a neighbour while the square of
 /// the midpoint between them says the root lies past it, a tie to even. Exact: the sum of
-/// squares spans under 240 bits and the midpoints' squares 108, inside 320.
-#[cold]
-#[inline(never)]
+/// squares spans under 240 bits and the midpoints' squares 108, inside 320. The reference of
+/// `hypot`'s tests; `hypot` itself ends in `exact_root`.
+#[cfg(test)]
 pub(super) fn hypot_exact(a: f64, b: f64, r: f64) -> f64 {
     const P: usize = 5;
     let (ba, bb) = (Big::from_f64(a, P), Big::from_f64(b, P));

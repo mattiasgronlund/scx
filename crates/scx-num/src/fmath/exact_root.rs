@@ -1,0 +1,68 @@
+// Written for solidcorex, from Rattle. Apache-2.0.
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//! The nearest root by an exact search: the phase of `hypot` that always decides.
+//!
+//! From Rattle (<https://github.com/anthropics/rattle>, commit `3237c149`), the files `roots`
+//! and `marks` of `rattle/library/core/src/num/elementary/nearest/`. Changed for solidcorex:
+//! the root is not an enum, the contracts are left out, and Rattle's intrinsics are Rust's own
+//! functions. The functions keep Rattle's names, expressions and order of operations. The copy
+//! of this file in `proofs/` is proved, and `proofs/compare.py` keeps the two the same.
+//!
+//! A mark is twice the bits of a size, a float from 0 up. So an odd mark is the tie between a
+//! float and the next one. The powers of marks are compared exactly, in a few products.
+
+/// The bits of infinity.
+const INFINITE: u64 = 0x7ff0_0000_0000_0000;
+
+/// The bits of the float nearest to the diagonal of a longer and a shorter mark, both of finite
+/// sizes. A poor guess only costs time.
+pub(super) fn diagonal(long: u64, short: u64, guess: u64) -> u64 {
+    let mut bits = guess.min(INFINITE);
+    while bits < INFINITE && rounds_above(long, short, bits) {
+        bits += 1;
+    }
+    while bits > 0 && !rounds_above(long, short, bits - 1) {
+        bits -= 1;
+    }
+    bits
+}
+
+/// Whether the diagonal rounds to a float above this one. A tie goes to the even one.
+fn rounds_above(long: u64, short: u64, bits: u64) -> bool {
+    exceeds_square(long, short, bits * 2 + 1, bits % 2)
+}
+
+/// The mark is at `digits * 2^(twos - 1075)`.
+fn digits_and_twos(mark: u64) -> (u64, u64) {
+    let field = mark / 0x20_0000_0000_0000;
+    let twos = if field > 0 { field - 1 } else { 0 };
+    (mark - twos * 0x20_0000_0000_0000, twos)
+}
+
+/// Whether the sum of the squares is above the mark's square. With a slack of 1, it may be
+/// equal too.
+fn exceeds_square(long: u64, short: u64, mark: u64, slack: u64) -> bool {
+    let (x, x_twos) = digits_and_twos(long);
+    let (y, y_twos) = digits_and_twos(short);
+    let (tie, twos) = digits_and_twos(mark);
+    if twos < x_twos || twos > x_twos + 1 {
+        return twos < x_twos;
+    }
+    // Both sides are over the square of the longer one's unit.
+    let rest = halved(product(y, y) + u128::from(slack), 2 * (x_twos - y_twos));
+    let tie = if twos > x_twos { tie * 2 } else { tie };
+    product(tie, tie) < product(x, x) + rest
+}
+
+fn product(x: u64, y: u64) -> u128 {
+    u128::from(x) * u128::from(y)
+}
+
+/// `x / 2^times`, rounded up.
+fn halved(x: u128, times: u64) -> u128 {
+    if x == 0 {
+        return 0;
+    }
+    ((x - 1) >> times.min(127)) + 1
+}

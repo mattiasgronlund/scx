@@ -1,9 +1,11 @@
-//! Prints `exp` of 200,000 arguments as bits, to compare with the Rust code.
+//! Prints `exp` of 200,000 arguments as bits, and `hypot` of each one and the argument before it, to
+//! compare with the Rust code.
 
 #[unconfined]
 fn main() {
     let mut s: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut n: u32 = 0;
+    let mut last: u64 = 0;
     while n < 200_000 {
         s = s ^ (s << 13);
         s = s ^ (s >> 7);
@@ -14,7 +16,14 @@ fn main() {
         } else {
             (s & 0x800f_ffff_ffff_ffff) | ((963 + ((s >> 52) & 2047) % 70) << 52)
         };
-        println!("{:016x} {:016x}", bits, fmath_exp::exp(f64::from_bits(bits)).to_bits());
+        let (x, y) = (f64::from_bits(bits), f64::from_bits(last));
+        println!(
+            "{:016x} {:016x} {:016x}",
+            bits,
+            fmath_exp::exp(x).to_bits(),
+            fmath_hypot::hypot(x, y).to_bits()
+        );
+        last = bits;
         n += 1;
     }
 }

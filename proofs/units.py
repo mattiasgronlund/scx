@@ -1,0 +1,130 @@
+# Written for solidcorex. Apache-2.0.
+"""What `compare.py` compares: one `Unit` for each proved crate of `proofs/`."""
+import dataclasses
+import pathlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+FMATH = "crates/scx-num/src/fmath"
+EFT = "crates/scx-num/src/eft.rs"
+FMA_TEXT = "fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }"
+
+
+@dataclasses.dataclass(frozen=True)
+class Unit:
+    """A Rattle crate and the Rust files that it is a copy of. Each file has a short name here."""
+
+    name: str
+    rust: dict  # The path of each Rust file.
+    rattle: dict  # The path of each Rattle file.
+    functions: dict  # The compared functions: (Rattle file, name) and the Rust file.
+    imports: dict  # Where a Rust file must take its names from: the file, then name and path.
+    fixed: dict  # Helpers whose text is fixed: (file, name) and the text without contracts.
+    heads: dict  # What a Rattle file has apart from functions and constants.
+    not_proved: tuple = ()
+    tables: tuple = ()
+    table_files: tuple = ()  # The Rust file and the Rattle file of the tables.
+    text: dict = dataclasses.field(default_factory=dict)
+
+    def load(self):
+        paths = {**self.rust, **self.rattle}
+        return dataclasses.replace(self, text={k: (ROOT / p).read_text() for k, p in paths.items()})
+
+    def changed(self, file, text):
+        return dataclasses.replace(self, text={**self.text, file: text})
+
+
+EXP = Unit(
+    name="exp",
+    rust={
+        "exp": f"{FMATH}/exp.rs",
+        "tables": f"{FMATH}/tables.rs",
+        "dd": f"{FMATH}/dd.rs",
+        "mod": f"{FMATH}/mod.rs",
+        "eft": EFT,
+    },
+    rattle={"lib": "proofs/fmath_exp/src/lib.rt", "rt_tables": "proofs/fmath_exp/src/tables.rt"},
+    functions={
+        ("lib", "fast_two_sum"): "eft",
+        ("lib", "two_prod_err"): "eft",
+        ("lib", "pow2"): "dd",
+        ("lib", "fast_exp"): "exp",
+        ("lib", "round_near"): "exp",
+        ("lib", "exp"): "exp",
+    },
+    imports={
+        "exp": {
+            "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
+            "pow2": "super::dd",
+            "at": "super::dd",
+            "EXP2_I": "super::tables",
+            "EXP2_J": "super::tables",
+        }
+    },
+    fixed={
+        ("dd", "at"): "fn at<T: Copy + Default, const N: usize>(table: &[T; N], i: usize) -> T"
+        " { table.get(i).copied().unwrap_or_default() }",
+        ("eft", "fma"): FMA_TEXT,
+        ("mod", "exp"): "fn exp(x: f64) -> f64 { exp::exp(x) }",
+        ("lib", "row"): "fn row(high: u64, low: u64) -> (Real, Real)"
+        " { ( MaybeNan::new(f64::from_bits(high)), MaybeNan::new(f64::from_bits(low)), ) }",
+        ("lib", "exp_rare"): "fn exp_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.exp_nearest() }",
+    },
+    heads={
+        "lib": "mod tables; use core::num::MaybeNan; use tables::{EXP2_I, EXP2_J};"
+        " type Real = MaybeNan<f64>;",
+        "rt_tables": "",
+    },
+    tables=("EXP2_I", "EXP2_J"),
+    table_files=("tables", "rt_tables"),
+    not_proved=(
+        "of `exp`, the Rust `exp_rare`: `fast_exp_edge`, `round_near_sub`, `round_near_wide` and"
+        " `exact_exp.rs` (Rattle's copy calls its own proved `exp_nearest`)",
+    ),
+)
+
+HYPOT = Unit(
+    name="hypot",
+    rust={
+        "root": f"{FMATH}/root.rs",
+        "exact_root": f"{FMATH}/exact_root.rs",
+        "mod": f"{FMATH}/mod.rs",
+        "eft": EFT,
+    },
+    rattle={
+        "lib": "proofs/fmath_hypot/src/lib.rt",
+        "rt_exact_root": "proofs/fmath_hypot/src/exact_root.rt",
+    },
+    functions={
+        ("lib", "fast_two_sum"): "eft",
+        ("lib", "two_prod_err"): "eft",
+        ("lib", "diagonal"): "root",
+        ("lib", "hypot"): "root",
+        ("lib", "hypot_rare"): "root",
+        ("rt_exact_root", "diagonal"): "exact_root",
+        ("rt_exact_root", "rounds_above"): "exact_root",
+        ("rt_exact_root", "digits_and_twos"): "exact_root",
+        ("rt_exact_root", "exceeds_square"): "exact_root",
+        ("rt_exact_root", "product"): "exact_root",
+        ("rt_exact_root", "halved"): "exact_root",
+    },
+    imports={
+        "root": {
+            "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
+            "exact_root": "super",
+        },
+        "exact_root": {},
+    },
+    fixed={
+        ("eft", "fma"): FMA_TEXT,
+        ("mod", "hypot"): "fn hypot(x: f64, y: f64) -> f64 { root::hypot(x, y) }",
+    },
+    heads={
+        "lib": "mod exact_root; use core::num::MaybeNan; type Real = MaybeNan<f64>;",
+        "rt_exact_root": "",
+    },
+)
+
+UNITS = (EXP, HYPOT)

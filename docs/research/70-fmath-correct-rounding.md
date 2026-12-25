@@ -227,12 +227,14 @@ branch in `inverse.rs` gives the proof. The worst-case counter-example was `y =
 
 | path | bound | radius |
 |---|---|---|
-| `hypot` double-double root | `2^-99` | `2^-98`, then the exact search |
+| `hypot` double-double root | `2^-66` | `e = 1 + 65 2^-18`, then the exact search |
 | `cbrt` fast | `2^-65` | `e = 1 + 2^-9`, good for `2^-63.01` |
 | `cbrt_dd` | `2^-96` | `2^-95`, then the exact search |
 
-Unscaled `hypot` roots, the common case, return `hi` straight after `rounds_to_hi`. Scaled roots
-and roots that fail the test go out of line. So `hypot` got cheaper.
+`hypot` was written again on 2026-12-25, and it is proved in Rattle (`proofs/fmath_hypot`). A longer side in
+`[2^-90, 2^300]` needs no scaling: its square and the square's error are normal numbers. A shorter side
+whose square underflows loses less than the bound. The other sides, and the roots that fail the test, go to
+an exact search on integers (`exact_root.rs`).
 
 ### 4.6 `powi`, `powf`
 
@@ -274,9 +276,9 @@ argument that midpoints cannot occur, or an exact decision.
   rational only for a power of two, and is then an integer. `log10 x` is rational only for an
   integer power of 10, and is then an integer. Integers are doubles, never midpoints.
 - **`hypot`.** `sqrt(a^2 + b^2)` can be a midpoint: `(3k, 4k)` with `5k` needing 54 bits. When
-  the double-double test fails, `accurate::hypot_exact` compares the exact sum of squares (under
-  240 bits) with the squares of the midpoints next to the candidate (108 bits). The integer
-  comparison is exact, and an equal case is a tie to even.
+  the double-double test fails, `exact_root::diagonal` compares the sum of the squares with the squares
+  of the midpoints next to the candidate, in 128 bits: the shorter square is rounded up to a whole number
+  of the longer one's units, which changes no comparison. An equal case is a tie to even.
 - **`cbrt`.** A midpoint is `m 2^k` with `m` odd and 54 bits wide. Its cube is `m^3 2^(3k)`,
   where `m^3` is odd and over 159 bits wide, so it is never a double. No tie arises. `accurate::cbrt_exact` decides by the exact cube of the midpoint against `x`.
 - **`powf`, `powi`.** `accurate::exact_pow` first checks whether `|x|^y` is a dyadic rational.

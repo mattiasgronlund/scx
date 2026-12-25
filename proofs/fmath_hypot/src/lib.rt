@@ -1,0 +1,106 @@
+//! `hypot` of solidcorex's `fmath`, with a proof that it is correctly rounded.
+//!
+//! The functions follow `crates/scx-num/src/fmath/root.rs` line by line. `Real` is an `f64`
+//! whose operations need no proof that they give no NaN.
+
+mod exact_root;
+
+use core::num::MaybeNan;
+
+type Real = MaybeNan<f64>;
+
+const SHORTEST: Real = MaybeNan::new(f64::from_bits(0x3a50_0000_0000_0000));
+const LONGEST: Real = MaybeNan::new(f64::from_bits(0x52b0_0000_0000_0000));
+const UP: Real = MaybeNan::new(f64::from_bits(0x6570_0000_0000_0000));
+const DOWN: Real = MaybeNan::new(f64::from_bits(0x1a70_0000_0000_0000));
+const CLEAR: Real = MaybeNan::new(f64::from_bits(0x3ff0_0104_0000_0000));
+const HALF: Real = 0.5;
+const ZERO: Real = 0.0;
+const ONE: Real = 1.0;
+const INFINITY: Real = MaybeNan::new(f64::INFINITY);
+
+#[total]
+#[inline]
+fn fast_two_sum(a: Real, b: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.fast_two_sum a b }
+{
+    let s = a + b;
+    let e = b - (s - a);
+    (s, e)
+}
+
+#[total]
+#[inline]
+fn two_prod_err(a: Real, b: Real, p: Real) -> Real
+    ensures { result ≡ specs.model.two_prod_err a b p }
+{
+    a.mul_add(b, -p)
+}
+
+/// `sqrt(long^2 + short^2)` as `(h, l)`, within `2^-66` of it relative.
+#[total]
+#[inline]
+fn diagonal(long: Real, short: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.diagonal long short }
+{
+    let a = long * long;
+    let b = short * short;
+    let ae = two_prod_err(long, long, a);
+    let be = two_prod_err(short, short, b);
+    let (s, e) = fast_two_sum(a, b);
+    let root = s.sqrt();
+    let p = root * root;
+    let left = (s - p) - two_prod_err(root, root, p);
+    let rest = left + (e + ae + be);
+    fast_two_sum(root, rest * (HALF / root))
+}
+
+/// `sqrt(x^2 + y^2)`, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn hypot(x: f64, y: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.hypot x y) result }
+{
+    let (a, b) = (Real::new(x).abs(), Real::new(y).abs());
+    let (long, short) = if a > b { (a, b) } else { (b, a) };
+    if SHORTEST <= long && long <= LONGEST {
+        let (h, l) = diagonal(long, short);
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.to_bits());
+        }
+    }
+    hypot_rare(a, b)
+}
+
+/// [`hypot`] of the sizes `a` and `b`, by the exact search.
+#[total]
+#[inline(never)]
+fn hypot_rare(a: Real, b: Real) -> f64
+    requires { specs.IsSize a × specs.IsSize b }
+    ensures { specs.elementary.Nearest64 (specs.elementary.hypot a b) result }
+{
+    if a == INFINITY || b == INFINITY {
+        return f64::INFINITY;
+    }
+    if a.is_nan() || b.is_nan() {
+        return f64::NAN;
+    }
+    let (long, short) = if a > b { (a, b) } else { (b, a) };
+    if long == ZERO {
+        return 0.0;
+    }
+    let (up, down) = if long > LONGEST {
+        (DOWN, UP)
+    } else if long < SHORTEST {
+        (UP, DOWN)
+    } else {
+        (ONE, ONE)
+    };
+    let (h, _) = diagonal(long * up, short * up);
+    let guess = (h * down).to_bits();
+    f64::from_bits(exact_root::diagonal(
+        long.to_bits() * 2,
+        short.to_bits() * 2,
+        guess,
+    ))
+}
