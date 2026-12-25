@@ -1000,9 +1000,8 @@ pub(super) fn below_midpoint(mn: f64, mx: f64, t: f64) -> f64 {
 
 /// The double nearest `cbrt(x)` for a finite positive `x`, given `r` within one ulp of
 /// it, as [`hypot_exact`]: the cube of a 54-bit midpoint is 162 bits, inside 256, and
-/// never equals a double, so no tie arises.
-#[cold]
-#[inline(never)]
+/// never equals a double, so no tie arises. The reference of `cbrt`'s tests, as [`hypot_exact`].
+#[cfg(test)]
 pub(super) fn cbrt_exact(x: f64, r: f64) -> f64 {
     const P: usize = 4;
     let bx = Big::from_f64(x, P);

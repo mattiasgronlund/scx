@@ -84,8 +84,8 @@ EXP = Unit(
     ),
 )
 
-HYPOT = Unit(
-    name="hypot",
+ROOTS = Unit(
+    name="root",
     rust={
         "root": f"{FMATH}/root.rs",
         "exact_root": f"{FMATH}/exact_root.rs",
@@ -93,16 +93,23 @@ HYPOT = Unit(
         "eft": EFT,
     },
     rattle={
-        "lib": "proofs/fmath_hypot/src/lib.rt",
-        "rt_exact_root": "proofs/fmath_hypot/src/exact_root.rt",
+        "lib": "proofs/fmath_root/src/lib.rt",
+        "rt_exact_root": "proofs/fmath_root/src/exact_root.rt",
     },
     functions={
         ("lib", "fast_two_sum"): "eft",
         ("lib", "two_prod_err"): "eft",
+        ("lib", "cube_start"): "root",
+        ("lib", "cube_root"): "root",
+        ("lib", "cbrt"): "root",
+        ("lib", "cbrt_rare"): "root",
         ("lib", "diagonal"): "root",
         ("lib", "hypot"): "root",
         ("lib", "hypot_rare"): "root",
         ("rt_exact_root", "diagonal"): "exact_root",
+        ("rt_exact_root", "cube"): "exact_root",
+        ("rt_exact_root", "exceeds_cube"): "exact_root",
+        ("rt_exact_root", "high_cube"): "exact_root",
         ("rt_exact_root", "rounds_above"): "exact_root",
         ("rt_exact_root", "digits_and_twos"): "exact_root",
         ("rt_exact_root", "exceeds_square"): "exact_root",
@@ -119,6 +126,7 @@ HYPOT = Unit(
     },
     fixed={
         ("eft", "fma"): FMA_TEXT,
+        ("mod", "cbrt"): "fn cbrt(x: f64) -> f64 { root::cbrt(x) }",
         ("mod", "hypot"): "fn hypot(x: f64, y: f64) -> f64 { root::hypot(x, y) }",
     },
     heads={
@@ -127,4 +135,4 @@ HYPOT = Unit(
     },
 )
 
-UNITS = (EXP, HYPOT)
+UNITS = (EXP, ROOTS)

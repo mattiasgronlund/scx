@@ -2,115 +2,105 @@
 //! `cbrt` and `hypot`.
 
 use super::dd;
-use super::tables::{CBRT2, CBRT4};
 use super::{accurate, exact_root};
 use crate::eft::{fast_two_sum, two_prod, two_prod_err};
 
-/// `cbrt(x)`: `x = 2^(3q + r) m` with `m` in `[1, 2)`, and `cbrt(m 2^r)` from
-/// [`fast_cbrt`] when its rounding test passes, else from [`cbrt_dd`] when its test
-/// ([`DD_ERR`]) passes, else the exact search. The result, at least `2^-358`, is normal,
-/// and the scaling exact.
+/// `2^-290` and `2^800`, the sizes that [`cube_root`] takes.
+const LEAST: f64 = f64::from_bits(0x2dd0_0000_0000_0000);
+const MOST: f64 = f64::from_bits(0x71f0_0000_0000_0000);
+/// `2^900` and `2^-900`, which bring any other size in that range, and their roots.
+const RAISE: f64 = f64::from_bits(0x7830_0000_0000_0000);
+const LOWER: f64 = f64::from_bits(0x07b0_0000_0000_0000);
+const ROOT_OF_RAISE: f64 = f64::from_bits(0x52b0_0000_0000_0000);
+const ROOT_OF_LOWER: f64 = f64::from_bits(0x2d30_0000_0000_0000);
+/// `3 2^-16`: where the start's cube is farther from `a`, relative, [`cbrt`] does not use it.
+const GAP: f64 = f64::from_bits(0x3f08_0000_0000_0000);
+/// `1 + 129 2^-18`, the margin of both rounding tests, for a relative error of `2^-65`.
+const CLEAR: f64 = f64::from_bits(0x3ff0_0204_0000_0000);
+
+/// A start for the cube root of `a`, within `2^-16.2` of it relative for a normal `a`. The
+/// proof uses nothing about it: [`cube_root`] measures how good it is.
+#[inline]
+fn cube_start(a: f64) -> f64 {
+    let bits = a.to_bits();
+    let field = bits >> 52;
+    // 2^(i/3), with 341 thirds of the exponent's bias taken off.
+    let part = match field % 3 {
+        0 => 0x2aa0_0000_0000_0000,
+        1 => 0x2aa4_28a2_f98d_728b,
+        _ => 0x2aa9_65fe_a53d_6e3d,
+    };
+    let scale = f64::from_bits(part + ((field / 3) << 52));
+    let z = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
+    // A fit to the cube root on [1, 2].
+    let low = 0.509_248_133_549_24 + z * 0.711_742_386_602_599_6;
+    let high = 0.083_079_035_479_642_42 - z * 0.010_102_212_336_340_12;
+    (low + (z * z) * (z * high - 0.293_954_118_084_835_07)) * scale
+}
+
+/// The cube root of `a` in `[2^-290, 2^800]` as `(h, l)` with `h = fl(h + l)`, and `y^3 - a`,
+/// rounded, for the start `y`. With `y^3 = a (1 + g)`, the root is `y (1 + g)^(-1/3)`, by four
+/// terms of its series. Where `|g| <= 3 2^-16` ([`GAP`]), the relative error is at most `2^-65`:
+/// the series leaves `2^-74`, and the roundings a few units of `2^-53 |g| / 3`.
+#[inline]
+fn cube_root(a: f64) -> (f64, f64, f64) {
+    let y = cube_start(a);
+    // The division does not wait for the start.
+    let share = 1.0 / a;
+    let y2 = y * y;
+    let y3 = y2 * y;
+    let rest = two_prod_err(y2, y, y3) + two_prod_err(y, y, y2) * y;
+    let d = y3 - a;
+    let g = (d + rest) * share;
+    // -1/3 + 2/9 g - 14/81 g^2 + 35/243 g^3
+    let first = g * 0.222_222_222_222_222_22 - 0.333_333_333_333_333_3;
+    let second = 0.172_839_506_172_839_5 - g * 0.144_032_921_810_699_6;
+    let series = first - (g * g) * second;
+    let (h, l) = fast_two_sum(y, (y * g) * series);
+    (h, l, d)
+}
+
+/// The cube root, correctly rounded: that of [`cube_root`] when its start is good and its
+/// rounding test passes, else [`cbrt_rare`].
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
 pub(super) fn cbrt(x: f64) -> f64 {
+    let a = x.abs();
+    if LEAST <= a && a <= MOST {
+        let (h, l, d) = cube_root(a);
+        if d.abs() <= a * GAP && h + l * CLEAR == h {
+            return h.copysign(x);
+        }
+    }
+    cbrt_rare(x)
+}
+
+/// [`cbrt`] where its rounding test fails and outside its range: the exact search. No cube root
+/// is a tie.
+#[cold]
+#[inline(never)]
+fn cbrt_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
-    if x == 0.0 || x.is_infinite() {
+    let a = x.abs();
+    if a == 0.0 || a == f64::INFINITY {
         return x;
     }
-    let a = x.abs();
-    let (a, bias) = if a < f64::MIN_POSITIVE {
-        (a * dd::pow2(54), -18)
+    // As for `hypot_rare`, the guess is near, and the search is right from any guess.
+    let (scale, back) = if a > MOST {
+        (LOWER, ROOT_OF_RAISE)
+    } else if a < LEAST {
+        (RAISE, ROOT_OF_LOWER)
     } else {
-        (a, 0)
+        (1.0, 1.0)
     };
-    let e = dd::exponent(a);
-    // The mantissa, by its bits (2^-e is not a normal double for e = 1023).
-    let m = f64::from_bits((a.to_bits() & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
-    let (q, r) = (e.div_euclid(3), e.rem_euclid(3));
-    let (hi, lo) = fast_cbrt(m, r);
-    let p = dd::pow2(q + bias);
-    let root = if dd::rounds_to_hi(hi, lo, FAST_TEST) {
-        hi
-    } else {
-        cbrt_slow(x.abs(), m, r, p)
-    };
-    (root * p).copysign(x)
-}
-
-/// [`cbrt_dd`]'s root of `m 2^r`, rounded when its test passes, else the double nearest
-/// `cbrt(a) / p` by the exact search (`a = m 2^r p^3`).
-#[inline(never)]
-fn cbrt_slow(a: f64, m: f64, r: i32, p: f64) -> f64 {
-    let (h, l) = cbrt_dd(m, r);
-    dd::round_or(h, l, DD_ERR, || accurate::cbrt_exact(a, h * p) / p)
-}
-
-/// The relative error of [`cbrt_dd`], twice its bound of `2^-96`: Halley's steps leave
-/// `y` within `2^-51` (rounding), so Newton's step leaves `2^-102`; the residual's
-/// double-double product and sum are within a few `2^-104` of `m` and enter divided by
-/// `3 y^2`, and the correction's division and the table's product add `2^-104` each.
-const DD_ERR: f64 = 2.524_354_896_707_238e-29; // 2^-95
-
-/// `cbrt(m 2^r)` as a double-double whose high part is the rounded result, for `m` in
-/// `[1, 2)` and `r` in `0..3`: `cbrt(m)` from a quadratic start and two Halley steps in
-/// doubles, then one Newton step in double-double, times `2^(r/3)` from the table.
-fn cbrt_dd(m: f64, r: i32) -> (f64, f64) {
-    // m^(1/3) within 1e-3, then Halley's step twice (cubic: 1e-9, then rounding).
-    let mut y = 0.6221 + m * (0.4369 - 0.059 * m);
-    for _ in 0..2 {
-        let y3 = y * y * y;
-        y *= (y3 + 2.0 * m) / (2.0 * y3 + m);
-    }
-    // One Newton step on the exact residual: y + d with d = -(y^3 - m) / (3 y^2).
-    let y2 = two_prod(y, y);
-    let y3 = dd::mul(y2, (y, 0.0));
-    let res = dd::add(y3, (-m, 0.0));
-    let d = -(res.0 + res.1) / (3.0 * y2.0);
-    let root = fast_two_sum(y, d);
-    match r {
-        0 => root,
-        1 => dd::mul(root, CBRT2),
-        _ => dd::mul(root, CBRT4),
-    }
-}
-
-/// The rounding-test constant for [`fast_cbrt`]: `1 + 2^-9`, good for
-/// `eps < 2^-54 (1 - (1 + 2^-53)/(1 + 2^-9)) = 2^-63.01` ([`dd::rounds_to_hi`]). The
-/// fast path's error against the true root is at most `2^-65`: a margin of 4. The test
-/// fails for about 0.2% of arguments.
-const FAST_TEST: f64 = 1.001_953_125;
-
-/// `cbrt(m 2^r)` for `m` in `[1, 2)` and `r` in `0..3`, as an unevaluated `hi + lo` with
-/// relative error at most `2^-65`, in doubles alone. A start `y0` on the grid `2^-16`
-/// has at most 17 bits, so `y0^3` (51 bits) and `m 2^r - y0^3` (Sterbenz) are exact, and
-/// `cbrt(m 2^r) = y0 (1 + t)^(1/3)` with `t = (m 2^r - y0^3)/y0^3` is `y0` plus a
-/// correction from four terms of the binomial series.
-///
-/// Error: the start (a degree-4 fit to `cbrt` on `[1, 2]`, relative error `2^-16.2`
-/// at most, sampled at 10^5 points, times `2^(r/3)` in a double) then the rounding to the
-/// grid (`2^-17` absolute, `y0 >= 1 - 2^-16`) leave `|t| <= 3 (2^-16.2 + 2^-17) < 2^-13.9`. The
-/// series' truncation is `22/729 |t|^5 < 2^-74`. The correction is below
-/// `2^-15.5 y0`, and its roundings (`t`'s division, the coefficient `1/3`, the Horner
-/// sum and two products: five units of `2^-53`) are within `2^-66.2 y0`.
-#[inline]
-fn fast_cbrt(m: f64, r: i32) -> (f64, f64) {
-    // Rounding to the grid 2^-16: ROUND has ulp 2^-16 (1.5 2^36), y below 2^35.
-    const ROUND: f64 = 103_079_215_104.0;
-    let (scale, cr) = match r {
-        0 => (1.0, 1.0),
-        1 => (2.0, CBRT2.0),
-        _ => (4.0, CBRT4.0),
-    };
-    let y = cr
-        * (0.509_248_133_549_24
-            + m * (0.711_742_386_602_599_6
-                + m * (-0.293_954_118_084_835_07
-                    + m * (0.083_079_035_479_642_42 - m * 0.010_102_212_336_340_12))));
-    let y0 = (y + ROUND) - ROUND;
-    let y3 = y0 * y0 * y0;
-    let t = (m * scale - y3) / y3;
-    let p = 1.0 / 3.0 + t * (-1.0 / 9.0 + t * (5.0 / 81.0 - t * (10.0 / 243.0)));
-    fast_two_sum(y0, y0 * (t * p))
+    let (h, _, _) = cube_root(a * scale);
+    let guess = (h * back).to_bits();
+    f64::from_bits(exact_root::cube(a.to_bits() * 2, guess)).copysign(x)
 }
 
 /// `2^-90` and `2^300`, the longer sides that [`diagonal`] takes.
@@ -120,8 +110,6 @@ const LONGEST: f64 = f64::from_bits(0x52b0_0000_0000_0000);
 /// of underflow.
 const UP: f64 = f64::from_bits(0x6570_0000_0000_0000);
 const DOWN: f64 = f64::from_bits(0x1a70_0000_0000_0000);
-/// `1 + 65 2^-18`, the margin of [`hypot`]'s rounding test for a relative error of `2^-66`.
-const CLEAR: f64 = f64::from_bits(0x3ff0_0104_0000_0000);
 
 /// `sqrt(long^2 + short^2)` as `(h, l)` with `h = fl(h + l)`, within `2^-66` of it relative,
 /// for `0 <= short <= long` and `long` in `[2^-90, 2^300]`. Fushimi's `hypot_dd` without its
@@ -255,12 +243,13 @@ const UNIT_ERR: f64 = 3.155_443_620_884_047_2e-30; // 2^-98
 
 #[cfg(test)]
 mod tests {
-    use super::super::fast_check::{Stats, count, hard_cases, log_uniform, ulps};
+    use super::super::fast_check::{count, hard_cases, log_uniform, ulps};
     use super::*;
     use crate::hash::Rng;
 
-    /// `cbrt` against its double-double path alone, bit for bit.
-    fn check(x: f64, st: &mut Stats) {
+    /// `cbrt` against the exact reference, bit for bit. Its start must be good on all of its
+    /// range, or the exact search would take the common inputs.
+    fn check(x: f64, rare: &mut u64) {
         let got = cbrt(x);
         if x.is_nan() || x == 0.0 || x.is_infinite() {
             assert_eq!(
@@ -269,26 +258,18 @@ mod tests {
             );
             return;
         }
-        // The same split as cbrt's.
         let a = x.abs();
-        let (a, bias) = if a < f64::MIN_POSITIVE {
-            (a * dd::pow2(54), -18)
-        } else {
-            (a, 0)
-        };
-        let e = dd::exponent(a);
-        let m = f64::from_bits((a.to_bits() & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
-        let (q, r) = (e.div_euclid(3), e.rem_euclid(3));
-        let slow = cbrt_dd(m, r);
-        let p = dd::pow2(q + bias);
-        let want = (cbrt_slow(x.abs(), m, r, p) * p).copysign(x);
+        let want = accurate::cbrt_exact(a, got.abs()).copysign(x);
         assert_eq!(got.to_bits(), want.to_bits(), "cbrt({x:e})");
-        let (hi, lo) = fast_cbrt(m, r);
-        st.add((hi, lo), dd::rounds_to_hi(hi, lo, FAST_TEST), slow);
+        if (LEAST..=MOST).contains(&a) {
+            let (h, l, d) = cube_root(a);
+            assert!(d.abs() <= a * GAP, "the start at {x:e} leaves {d:e}");
+            *rare += u64::from(h + l * CLEAR != h);
+        }
     }
 
     fn run(n: u64) {
-        let mut st = Stats::default();
+        let mut rare = 0;
         let mut r = Rng::new(0x2195_CB27);
         for i in 0..n {
             let x = match i % 4 {
@@ -313,16 +294,17 @@ mod tests {
                     ulps(dd::pow2(e), (r.next_u64() % 64) as i64 - 32)
                 }
             };
-            check(x, &mut st);
+            check(x, &mut rare);
         }
+        println!("cbrt: the rounding test failed for {rare} of {n}");
+        assert!(rare < n / 200 + 10);
         for x in hard_cases("cbrt") {
-            check(x, &mut st);
+            check(x, &mut rare);
         }
-        st.report("cbrt");
     }
 
     #[test]
-    fn fast_path_changes_no_bit() {
+    fn cbrt_rounds_correctly() {
         run(count(20_000));
     }
 
@@ -408,7 +390,7 @@ mod tests {
     /// The long run (release): `FMATH_FAST_N` inputs and the hard cases.
     #[test]
     #[ignore = "long: run in release with FMATH_FAST_N and FMATH_HARD_DIR"]
-    fn fast_path_changes_no_bit_long() {
+    fn cbrt_rounds_correctly_long() {
         run(count(100_000_000));
     }
 }

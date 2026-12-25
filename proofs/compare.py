@@ -436,13 +436,25 @@ def with_fma(ts):  # rule 9
     return ts[len(a) + 1 : j - 1]
 
 
+def calls(ts, i):
+    """The place after a name and its method calls, without a last `.to_bits()`."""
+    if ts[i][0] != "id":
+        return i
+    i += 1
+    while ts[i : i + 1] == [P["."]] and ts[i + 2 : i + 3] == [P["("]] and not starts(ts, i, ".to_bits("):
+        i = end(ts, i + 2)
+    return i
+
+
 def wrappers(ts, i):  # rule 1
-    if starts(ts, i, "MaybeNan::new(f64::from_bits("):
+    if any(starts(ts, i, f"{name}::new(f64::from_bits(") for name in ("MaybeNan", "Real")):
         j = end(ts, i + 3)
         if end(ts, i + 7) == j - 1:
             return ts[i + 4 : j - 1], j
-    if starts(ts, i, "f64::from_bits(") and starts(ts, i + 5, ".to_bits())") and ts[i + 4][0] == "id":
-        return [ts[i + 4]], i + 10
+    if starts(ts, i, "f64::from_bits("):
+        j = calls(ts, i + 4)
+        if starts(ts, j, ".to_bits())"):
+            return ts[i + 4 : j], j + 5
     if starts(ts, i, "Real::new(") and ts[i + 4][0] == "id" and ts[i + 5 : i + 6] == [P[")"]]:
         return [ts[i + 4]], i + 6
     if ts[i] == word("Real") and ts[i + 1 : i + 2] != [P["::"]]:

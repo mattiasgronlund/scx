@@ -9,7 +9,7 @@ value, ties to even. It ends, and it has no panic and no overflow.
 | Function | Folder | Proved in the Rust form |
 |---|---|---|
 | `exp` | `fmath_exp/` | the fast path; the rare path calls Rattle's own proved `exp_nearest` |
-| `hypot` | `fmath_hypot/` | all of it, with the exact search of `fmath/exact_root.rs` |
+| `cbrt`, `hypot` | `fmath_root/` | all of both, with the exact searches of `fmath/exact_root.rs` |
 
 | Path | What |
 |---|---|
@@ -54,5 +54,5 @@ Tests cover these parts.
 ## Source
 
 A proof file that has parts of Rattle (Apache-2.0, Copyright 2026 Anthropic PBC) says so in its first lines.
-`fmath_hypot/proofs/Diagonal.antt` also has the notice of CORE-MATH (MIT). The other files were written for
+`fmath_root/proofs/Diagonal.antt` also has the notice of CORE-MATH (MIT). The other files were written for
 solidcorex, Apache-2.0.

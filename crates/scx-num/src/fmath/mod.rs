@@ -14,16 +14,16 @@
 //! `ln_gamma` at every input known, by a search and not by a proof, see Accuracy), by Ziv's
 //! strategy: the double-double result carries a proven error bound, and a rounding test
 //! (`dd::round_or` and its scaled forms) keeps it only when every value within the bound
-//! rounds to the same double. Otherwise a slower path decides: for `sin`, `cos`, `tan`,
-//! the inverse trigonometric functions and `cbrt` first a tighter double-double, then
+//! rounds to the same double. Otherwise a slower path decides: for `sin`, `cos`, `tan` and
+//! the inverse trigonometric functions first a tighter double-double, then
 //! multi-precision evaluation (`accurate`, on `big`'s fixed-point numbers, again with a
 //! bound and a test, at rising precision), which also detects the exact results and
-//! the halfway points (`hypot`, `cbrt`, `powf`, `powi`) and rounds those exactly. On the
+//! the halfway points (`powf`, `powi`) and rounds those exactly. On the
 //! inputs below the multi-precision path ran for under 0.04% of calls, the tighter
 //! double-double for under 2%.
-//! `exp` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides every
-//! input. `proofs/` holds the proofs of the two.
-//! `cos`, `acos` and `cbrt` keep a plain-double fast path ahead of the double-double,
+//! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
+//! every input. `proofs/` holds the proofs of the three.
+//! `cos` and `acos` keep a plain-double fast path ahead of the double-double,
 //! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
 //! and each bound's proof.
 //!
@@ -105,7 +105,8 @@
 //! x86-64 target, 34.1 to 18.1 ns and 22.5 to 10.6 ns on `wasm32-wasip1` under wasmtime 49.
 //! `hypot` lost its scaling and its longer sum the same day, measured the same way with both
 //! arguments in `[-10, 10]`: 30.0 to 17.2 ns and 17.4 to 9.3 ns, 36.6 to 21.0 ns and 25.6 to
-//! 12.2 ns.
+//! 12.2 ns. `cbrt` got a better start and one path in place of two, measured the same way:
+//! 32.6 to 23.3 ns and 16.1 to 13.4 ns, 36.4 to 23.8 ns and 20.5 to 14.0 ns.
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,

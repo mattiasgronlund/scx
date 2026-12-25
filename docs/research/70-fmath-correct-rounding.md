@@ -29,8 +29,8 @@ bounds: exactness and halfway points.
 Each function takes up to three phases. Each phase ends in a rounding test with a proven radius.
 
 1. **Fast.** This is the existing double-double evaluation, unchanged except that its low word is
-   now kept. `cos`, `sin`, `tan`, `acos` and `cbrt` first run a plain-double kernel and test it.
-2. **Precise** (trigonometric, inverse trigonometric, `cbrt`). A tighter double-double: a longer
+   now kept. `cos`, `sin`, `tan` and `acos` first run a plain-double kernel and test it.
+2. **Precise** (trigonometric, inverse trigonometric). A tighter double-double: a longer
    series, or the series tail carried in double-double. It runs at under 2% of calls.
 3. **Accurate** (`accurate.rs`, on `big.rs`). The value recomputed in `Big`, a binary float with
    1 to 8 limbs of 64 bits, using integer arithmetic only. Each operation truncates toward zero,
@@ -227,11 +227,17 @@ branch in `inverse.rs` gives the proof. The worst-case counter-example was `y =
 
 | path | bound | radius |
 |---|---|---|
-| `hypot` double-double root | `2^-66` | `e = 1 + 65 2^-18`, then the exact search |
-| `cbrt` fast | `2^-65` | `e = 1 + 2^-9`, good for `2^-63.01` |
-| `cbrt_dd` | `2^-96` | `2^-95`, then the exact search |
+| `hypot` double-double root | `2^-66` | `e = 1 + 129 2^-18`, then the exact search |
+| `cbrt` | `2^-65` | `e = 1 + 129 2^-18`, then the exact search |
 
-`hypot` was written again on 2026-12-25, and it is proved in Rattle (`proofs/fmath_hypot`). A longer side in
+Both were written again on 2026-12-25, and both are proved in Rattle (`proofs/fmath_root`).
+
+`cbrt` takes a start `y` within `2^-16.2` from the bits of `a`. With `y^3 = a (1 + g)`, four terms of the
+series of `(1 + g)^(-1/3)` give the root. The proof uses nothing about the start: the code tests that
+`|y^3 - a| <= 3 2^-16 a`, and the bound follows from this test. Sizes in `[2^-290, 2^800]` need no scaling.
+The other sizes, and the roots that fail the test (1 call in 3,000), go to an exact search on integers.
+
+In `hypot`, a longer side in
 `[2^-90, 2^300]` needs no scaling: its square and the square's error are normal numbers. A shorter side
 whose square underflows loses less than the bound. The other sides, and the roots that fail the test, go to
 an exact search on integers (`exact_root.rs`).
@@ -280,7 +286,8 @@ argument that midpoints cannot occur, or an exact decision.
   of the midpoints next to the candidate, in 128 bits: the shorter square is rounded up to a whole number
   of the longer one's units, which changes no comparison. An equal case is a tie to even.
 - **`cbrt`.** A midpoint is `m 2^k` with `m` odd and 54 bits wide. Its cube is `m^3 2^(3k)`,
-  where `m^3` is odd and over 159 bits wide, so it is never a double. No tie arises. `accurate::cbrt_exact` decides by the exact cube of the midpoint against `x`.
+  where `m^3` is odd and over 159 bits wide, so it is never a double. No tie arises. When the
+  rounding test fails, `exact_root::cube` compares the cube of the midpoint with `x` in integers.
 - **`powf`, `powi`.** `accurate::exact_pow` first checks whether `|x|^y` is a dyadic rational.
   Write `|x| = M 2^E` with `M` odd.
   - For `M = 1`, the result is `2^(Ey)`, dyadic only for an integer `Ey`.

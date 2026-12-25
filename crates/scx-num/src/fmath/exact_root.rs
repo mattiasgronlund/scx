@@ -1,7 +1,7 @@
 // Written for solidcorex, from Rattle. Apache-2.0.
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
-//! The nearest root by an exact search: the phase of `hypot` that always decides.
+//! The nearest root by an exact search: the phase of `cbrt` and `hypot` that always decides.
 //!
 //! From Rattle (<https://github.com/anthropics/rattle>, commit `3237c149`), the files `roots`
 //! and `marks` of `rattle/library/core/src/num/elementary/nearest/`. Changed for solidcorex:
@@ -26,6 +26,38 @@ pub(super) fn diagonal(long: u64, short: u64, guess: u64) -> u64 {
         bits -= 1;
     }
     bits
+}
+
+/// The bits of the float nearest to the cube root of a mark of a finite size above 0. A poor
+/// guess only costs time.
+pub(super) fn cube(mark: u64, guess: u64) -> u64 {
+    let mut bits = guess.min(INFINITE);
+    while bits < INFINITE && exceeds_cube(mark, bits) {
+        bits += 1;
+    }
+    while bits > 0 && !exceeds_cube(mark, bits - 1) {
+        bits -= 1;
+    }
+    bits
+}
+
+/// Whether the mark is above the cube of the tie after this float. That cube has too many
+/// digits to equal it.
+fn exceeds_cube(mark: u64, bits: u64) -> bool {
+    let (size, up) = digits_and_twos(mark);
+    let (tie, down) = digits_and_twos(bits * 2 + 1);
+    if up + 2150 < 3 * down + 104 {
+        return false;
+    }
+    high_cube(tie) >> (up + 2150 - (3 * down + 104)).min(63) < size
+}
+
+/// `x^3 / 2^104`, rounded down.
+fn high_cube(x: u64) -> u64 {
+    let square = product(x, x);
+    let high = product((square >> 64) as u64, x);
+    let low = product((square % 0x1_0000_0000_0000_0000) as u64, x);
+    ((high + (low >> 64)) >> 40) as u64
 }
 
 /// Whether the diagonal rounds to a float above this one. A tie goes to the even one.
