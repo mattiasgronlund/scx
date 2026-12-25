@@ -1,0 +1,36 @@
+-- The entries of the table, as the code reads them.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌^◌
+use Rattle.fmath_log.specs.Model as M
+from Rattle.core.specs.Numbers.Elementary.Models.QuarterTurns use at_or
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub masked_part : (n : ℕ) → N.bit_and n 127 ≡ n % 128
+masked_part n = bit_and-two-pow-sub-one 7 n
+
+pub masked_word : (n : ℕ) → N.bit_and n 0xfffffffffffff ≡ n % 2 ^ 52
+masked_word n = bit_and-two-pow-sub-one 52 n
+
+-- From `Links.antt` of Rattle (commit 3237c149).
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+found : {A : Type 0} (items : List A) (index : ℕ) (it otherwise : A)
+    → get_elem? items index ≡ some it
+    → it ≡ at_or items index otherwise
+found [] _ _ _ never = cc only never
+found (first ∷ _) zero it _ is = cc only is
+found (_ ∷ rest) (suc index) it otherwise is = found rest index it otherwise is
+
+pub in_table : (table : List (List ℕ)) (index k place it : ℕ) (row : List ℕ)
+    → index ≡ place
+    → get_elem? table index ≡ some row
+    → get_elem? row k ≡ some it
+    → M.from_bits it ≡ M.from_bits (at_or (at_or table place []) k 0)
+in_table table index k place it row same is at =
+    ap M.from_bits
+      (found row k it 0 at
+        ∙ ap (λ r. at_or r k 0) (found table index row [] is ∙ ap (λ p. at_or table p []) same))

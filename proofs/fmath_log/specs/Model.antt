@@ -1,0 +1,90 @@
+-- What the code computes, operation by operation.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌^◌
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, neg, ◌*◌, ◌+◌, ◌-◌
+pub from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
+from Rattle.core.specs.Numbers.Elementary.Models.QuarterTurns use at_or
+from Rattle.fmath_log.specs.Tables use ln_parts
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, canonicalize
+from RattleIntegers.Integer use pos
+from std.List use []
+
+abbrev pub fast_two_sum : (a b : Float) → Float × Float
+fast_two_sum a b = let s = a + b in (s, b - (s - a))
+
+abbrev pub clear : Float
+clear = lit 0x3ff0020400000000
+
+abbrev pub one : Float
+one = lit 0x3ff0000000000000
+
+abbrev pub half_of_one : Float
+half_of_one = lit 0x3fe0000000000000
+
+abbrev pub first : ℕ
+first = 0x3fe6b00000000000
+
+-- The number of doublings, the number in [0.7, 1.42), and its part.
+abbrev pub shifted : ℕ → ℕ
+shifted bits = N.◌%◌ (N.◌+◌ bits 0x9500000000000) (2 ^ 64)
+
+abbrev pub doublings : ℕ → Float
+doublings bits =
+    canonicalize (of_int binary64 (pos (N.◌/◌ (shifted bits) (2 ^ 52)))) - lit 0x408ff80000000000
+
+abbrev pub number : ℕ → Float
+number bits = from_bits (N.◌+◌ (N.◌%◌ (shifted bits) (2 ^ 52)) first)
+
+abbrev pub part : ℕ → ℕ
+part bits = N.◌%◌ (N.◌/◌ (shifted bits) (2 ^ 45)) 128
+
+abbrev pub entry : (j k : ℕ) → Float
+entry j k = from_bits (at_or (at_or ln_parts j []) k 0)
+
+abbrev pub row : ℕ → Float × Float × Float
+row j = (entry j 0, entry j 1, entry j 2)
+
+-- m c - 1, in two parts
+abbrev pub grid : Float
+grid = lit 0x41b8000000000000
+
+abbrev pub top : Float → Float
+top m = m + grid - grid
+
+abbrev pub leading : (m c : Float) → Float
+leading m c = top m * c - one
+
+abbrev pub trailing : (m c : Float) → Float
+trailing m c = (m - top m) * c
+
+abbrev pub whole : (k high : Float) → Float
+whole k high = k * lit 0x3fe62e42fefa3800 + high
+
+abbrev pub small : (k low : Float) → Float
+small k low = k * lit 0x3d2ef35793c76730 + low
+
+abbrev pub series : Float → Float
+series r =
+    let s = r * r in
+    let first = lit 0x3fd5555555555555 - r * lit 0x3fd0000000000000 in
+    let second = lit 0x3fc999999999999a - r * lit 0x3fc5555555555555 in
+    let third = lit 0x3fc2492492492492 - r * lit 0x3fc0000000000000 in
+    first + s * (second + s * (third + s * lit 0x3fbc71c71c71c71c))
+
+-- ln (1 + a + b), and w + t more
+abbrev pub joined : (w t a b : Float) → Float × Float
+joined w t a b =
+    let r = a + b in
+    let head = fast_two_sum w r in
+    let half = a * a * half_of_one in
+    let more = fast_two_sum head.0 (neg half) in
+    let rest = b * (a + r) * half_of_one in
+    fast_two_sum more.0 (r * r * r * series r + (t + head.1 + (more.1 - rest)))
+
+abbrev pub fast_ln : ℕ → Float × Float
+fast_ln bits =
+    let k = doublings bits in
+    let m = number bits in
+    let it = row (part bits) in
+    joined (whole k it.1) (small k it.2) (leading m it.0) (trailing m it.0)

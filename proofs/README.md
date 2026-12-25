@@ -11,13 +11,15 @@ value, ties to even. It ends, and it has no panic and no overflow.
 | `exp` | `fmath_exp/` | the fast path; the rare path calls Rattle's own proved `exp_nearest` |
 | `exp2` | `fmath_exp/` | the fast path, with that of `exp`; the rare path calls Rattle's own proved `exp2_nearest` |
 | `cbrt`, `hypot` | `fmath_root/` | all of both, with the exact searches of `fmath/exact_root.rs` |
+| `ln` | `fmath_log/` | the fast path; the rare path calls Rattle's own proved `ln_nearest` |
 
 | Path | What |
 |---|---|
 | `compare.py` | compares the Rust and the Rattle text; it needs only Python 3.9 or later; CI's `lint` job runs it |
 | `units.py` | the files and the functions that `compare.py` compares |
 | `check.sh` | runs `compare.py` and then checks the proofs; it needs Rattle, and CI does not run it |
-| `gen_tables.py` | writes `src/tables.rt` and `specs/Tables.antt` of `fmath_exp` from `fmath/tables.rs` |
+| `gen_tables.py` | writes `src/tables.rt` and `specs/Tables.antt` of `fmath_exp` and `fmath_log` from the Rust tables |
+| `fmath_shared/` | lemmas that more than one proof uses; it has no code |
 | `fmath_*/src/` | the copy of the code |
 | `fmath_*/specs/` | what each function promises |
 | `fmath_*/proofs/` | the proofs; `Lib.antt` lists them |
@@ -43,10 +45,11 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
 
 ## What the proofs do not cover
 
-- **The Rust text itself.** `compare.py` makes the link, by nine rules that its first lines give. The
+- **The Rust text itself.** `compare.py` makes the link, by ten rules that its first lines give. The
   rules have no proof, so review a change to them with care.
 - **The rare path of `exp` in Rust:** `fast_exp_edge`, `round_near_sub`, `round_near_wide` and
   `exact_exp.rs`.
+- **The rare paths of `exp2` and `ln` in Rust.** `compare.py` prints their parts.
 - **`two_prod_err` without an FMA**, which wasm32 uses.
 - **The other functions of `fmath`.**
 

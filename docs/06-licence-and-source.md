@@ -55,8 +55,9 @@ Rules that follow, until Brett says otherwise:
   (<https://github.com/anthropics/rattle>, commit `3237c149`), Apache-2.0, Copyright 2026 Anthropic PBC
   (read 2026-12-25). Their headers record the source files and the changes, and `NOTICE` carries Rattle's
   notice. The last step and the rounding test of `hypot` in `root.rs` have Rattle's form, which is partly
-  from CORE-MATH (MIT). Proof files in `proofs/fmath_exp/` and `proofs/fmath_root/` have parts from the
-  same commit; each one names its source. No crate builds them. Nothing else here is from Rattle.
+  from CORE-MATH (MIT). The numbers `c` in `ln_table.rs` are Rattle's, and `fast_ln` in `log.rs` has the
+  form of its logarithm. Proof files in `proofs/fmath_*/` have parts from the same commit; each one names
+  its source. No crate builds them. Nothing else here is from Rattle.
 
 ### Other kernels read for technique (research 60, 66)
 

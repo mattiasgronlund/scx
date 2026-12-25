@@ -17,10 +17,12 @@ Accepted differences, each one with the same bits as its result:
  3. `(A..=B).contains(&x)` is `(A <= x && x <= B)`.
  4. `(C).then(|| E)` is `if C { Some(E) } else { None }`.
  5. `if let P = E && let Q = F { .. }`, with no `else`, is two nested `if let`.
- 6. `let (p, q) = at(&T, i);` is `let [p, q] = T[i];` and, later, `let (p, q) = row(p, q);`.
+ 6. `let (p, q) = at(&T, i);` is `let [p, q] = T[i];` and, later, `let (p, q) = row(p, q);`. With
+    three names it is `let [p, q, r] = at(&T, i).map(f64::from_bits);`.
  7. `fma(a, b, c)` is `a.mul_add(b, c)`.
  8. A parameter may have another name.
  9. `two_prod_err` is its branch for processors with an FMA.
+10. `f64::from(E)` is `(E) as f64`, where `E` ends with `as u32`.
 
 `units.py` lists the files and the functions. A new function needs an entry there, and a rule here
 only if its texts differ in a new way. Some helpers, such as `at`, `fma` and `row`, must have the
@@ -223,6 +225,12 @@ def one(unit, file, kind, name):
 # Constants
 
 
+def home(unit, file, name):
+    """The file that has the constant `name` of `file`: this one, or the one of its import."""
+    path = unit.imports.get(file, {}).get(name)
+    return path.split("::")[-1] if path else file
+
+
 class Value:
     """The value of a constant expression, with Rust's precedence for `+ - * /` and unary `-`."""
 
@@ -232,12 +240,13 @@ class Value:
     def constant(self, name):
         if name in self.seen:
             raise Differs(f"the constant {name} uses itself")
-        ts = one(self.unit, self.file, "const", name).ts
+        file = home(self.unit, self.file, name)
+        ts = one(self.unit, file, "const", name).ts
         eq = find(ts, (P["="],), 0)
         kind = {"f64": "f", "Real": "f", "u64": "i"}.get(show(ts[3:eq]))
         if ts[2] != P[":"] or not kind:
             raise Differs(f"the type of the constant {name} is not known: {show(ts[:eq])}")
-        inner = Value(self.unit, self.file, (*self.seen, name))
+        inner = Value(self.unit, file, (*self.seen, name))
         inner.ts, inner.i = ts[eq + 1 : -1], 0
         v = inner.sum()
         if inner.i != len(inner.ts) or v[0] != kind:
@@ -310,6 +319,7 @@ class Value:
 
 
 INFINITY = 0x7FF0 << 48
+LIMITS = {"INFINITY": INFINITY, "MIN_POSITIVE": 1 << 52, "MAX": INFINITY - 1}
 KEYWORDS = {word(k) for k in ("return", "if", "else", "in", "match", "let")}
 
 
@@ -319,11 +329,11 @@ def values(unit, file, ts, used):
     for i, t in enumerate(ts):
         path = P["::"] in (ts[i - 1] if i else None, ts[i + 1] if i + 1 < len(ts) else None)
         if t[0] == "id" and re.fullmatch(r"[A-Z][A-Z0-9_]+", t[1]) and not path and t[1] not in unit.tables:
-            used.add((file, t[1]))
+            used.add((home(unit, file, t[1]), t[1]))
             t = Value(unit, file).constant(t[1])
-        if t == word("INFINITY") and out[-2:] == toks("f64::"):
+        if t[0] == "id" and t[1] in LIMITS and out[-2:] == toks("f64::"):
             del out[-2:]
-            t = ("f", INFINITY)
+            t = ("f", LIMITS[t[1]])
         if t[0] == "f" and out and out[-1] == P["-"]:
             before = out[-2] if len(out) > 1 else P["("]
             operand = before[0] in "if" or before[0] == "id" and before not in KEYWORDS
@@ -455,6 +465,10 @@ def wrappers(ts, i):  # rule 1
         j = calls(ts, i + 4)
         if starts(ts, j, ".to_bits())"):
             return ts[i + 4 : j], j + 5
+    if starts(ts, i, "Real::new((") and starts(ts, end(ts, i + 4), "as f64)"):  # rule 10
+        j = end(ts, i + 4)
+        if ts[j - 3 : j - 1] == toks("as u32"):
+            return toks("f64::from") + ts[i + 4 : j], j + 3
     if starts(ts, i, "Real::new(") and ts[i + 4][0] == "id" and ts[i + 5 : i + 6] == [P[")"]]:
         return [ts[i + 4]], i + 6
     if ts[i] == word("Real") and ts[i + 1 : i + 2] != [P["::"]]:
@@ -478,15 +492,20 @@ def same_value(f):  # rule 1, `let z = Real::new(x);`
 def rows(unit, ts):  # rule 6
     out, waiting = [], []
     for line in split(ts, P[";"]):
-        if line[:2] == [word("let"), P["["]] and line[7:8] and line[7] in map(word, unit.tables):
-            _, _, p, comma, q = line[:5]
-            if comma != P[","] or not starts(line, 5, "] =") or end(line, 8) != len(line):
+        k = end(line, 1) if line[:2] == [word("let"), P["["]] else 0
+        if k and starts(line, k, "=") and line[k + 1 : k + 2] and line[k + 1] in map(word, unit.tables):
+            names = split(line[2 : k - 1], P[","])
+            if len(names) not in (2, 3) or any(len(n) != 1 for n in names) or end(line, k + 2) != len(line):
                 raise Differs(f"a table entry is not understood: {show(line)}")
-            waiting.append((p, q))
-            line = [*toks("let ("), p, comma, q, *toks(") = at(&"), line[7], comma, *line[9:-1], P[")"]]
+            waiting.append(line[2 : k - 1])
+            entry = [*toks("at(&"), line[k + 1], P[","], *line[k + 3 : -1], P[")"]]
+            if len(names) == 2:
+                line = [*toks("let ("), *line[2 : k - 1], *toks(") ="), *entry]
+            else:
+                line = [*line[: k + 1], *entry, *toks(".map(f64::from_bits)")]
         elif waiting:
-            p, q = waiting.pop(0)
-            want = [*toks("let ("), p, P[","], q, *toks(") = row("), p, P[","], q, P[")"]]
+            names = waiting.pop(0)
+            want = [*toks("let ("), *names, *toks(") = row("), *names, P[")"]]
             if line != want:
                 raise Differs(f"`{show(want)}` is missing before `{show(line)}`")
             continue
@@ -537,14 +556,18 @@ def equal(what, rust, rattle):
 
 
 def table(unit, file, name, rattle):
+    """The entries: pairs, which Rust has as `f64`, or triples of bit patterns."""
     ts = one(unit, file, "const", name).ts
     eq = find(ts, (P["="],), 0)
-    pair = "[u64; 2]" if rattle else "(f64, f64)"
     amp = "&" if rattle else ""
     size = ts[eq - 2]
-    if size[0] != "i" or ts[2:eq] != toks(f": {amp}[{pair}; {size[1]}]"):
+    forms = {f"[u64; {n}]": (n, "[" + ", ".join(["{}"] * n) + "]") for n in ((2, 3) if rattle else (3,))}
+    if not rattle:
+        forms["(f64, f64)"] = (2, "(f64::from_bits({}), f64::from_bits({}))")
+    fits = [form for kind, form in forms.items() if ts[2:eq] == toks(f": {amp}[{kind}; {size[1]}]")]
+    if size[0] != "i" or not fits:
         raise Differs(f"the type of {name} is not known: {show(ts[:eq])}")
-    amp = toks(amp)
+    (count, text), amp = fits[0], toks(amp)
     head, ts = ts[eq + 1 : eq + 1 + len(amp)], ts[eq + 1 + len(amp) : -1]
     if head != amp or ts[:1] != [P["["]] or end(ts, 0) != len(ts):
         raise Differs(f"{name} is not a list")
@@ -554,9 +577,8 @@ def table(unit, file, name, rattle):
     out = []
     for line in lines:
         numbers = [t[1] for t in line if t[0] == "i"]
-        text = "[{}, {}]" if rattle else "(f64::from_bits({}), f64::from_bits({}))"
-        if len(numbers) != 2 or line != toks(text.format(*numbers)):
-            raise Differs(f"{name}, entry {len(out)}: not a pair of bit patterns: {show(line)}")
+        if len(numbers) != count or line != toks(text.format(*numbers)):
+            raise Differs(f"{name}, entry {len(out)}: not {count} bit patterns: {show(line)}")
         out.append(tuple(numbers))
     if len(out) != size[1]:
         raise Differs(f"{name} has {len(out)} entries and its type says {size[1]}")
@@ -622,7 +644,7 @@ def compare(unit):
             raise Differs(f"{len(a)} entries in Rust and {len(b)} in Rattle")
         for i, (x, y) in enumerate(zip(a, b)):
             if x != y:
-                raise Differs(f"entry {i}: Rust {x[0]:#x}, {x[1]:#x}; Rattle {y[0]:#x}, {y[1]:#x}")
+                raise Differs(f"entry {i}: Rust {', '.join(map(hex, x))}; Rattle {', '.join(map(hex, y))}")
 
     def whole(file):  # Nothing in a Rattle text may be without a check.
         known = {"fn": {n for f, n in (*unit.functions, *unit.fixed) if f == file}}

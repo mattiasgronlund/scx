@@ -1,0 +1,115 @@
+//! `ln` of solidcorex's `fmath`, with a proof that it is correctly rounded.
+//!
+//! The functions follow `fmath/log` of the Rust crate line by line. `Real` is an `f64`
+//! whose operations need no proof that they give no NaN.
+
+mod tables;
+
+use core::num::MaybeNan;
+use tables::LN_PARTS;
+
+type Real = MaybeNan<f64>;
+
+/// The bits of the first double of part 0, 0.708984375.
+const FIRST: u64 = 0x3fe6_b000_0000_0000;
+/// The bits of 1 less `FIRST`.
+const TO_FIRST: u64 = 0x0009_5000_0000_0000;
+const BIAS: Real = 1023.0;
+/// `1.5 2^28`: a double near 1 plus this keeps its first 24 places.
+const GRID: Real = 402_653_184.0;
+const LN2_HI42: Real = MaybeNan::new(f64::from_bits(0x3fe6_2e42_fefa_3800));
+const LN2_LO42: Real = MaybeNan::new(f64::from_bits(0x3d2e_f357_93c7_6730));
+const CLEAR: Real = MaybeNan::new(f64::from_bits(0x3ff0_0204_0000_0000));
+const LEAST: Real = MaybeNan::new(f64::from_bits(0x0010_0000_0000_0000));
+const MOST: Real = MaybeNan::new(f64::from_bits(0x7fef_ffff_ffff_ffff));
+const ONE: Real = 1.0;
+const HALF: Real = 0.5;
+const QUARTER: Real = 0.25;
+const EIGHTH: Real = 0.125;
+const THIRD: Real = MaybeNan::new(f64::from_bits(0x3fd5_5555_5555_5555));
+const FIFTH: Real = MaybeNan::new(f64::from_bits(0x3fc9_9999_9999_999a));
+const SIXTH: Real = MaybeNan::new(f64::from_bits(0x3fc5_5555_5555_5555));
+const SEVENTH: Real = MaybeNan::new(f64::from_bits(0x3fc2_4924_9249_2492));
+const NINTH: Real = MaybeNan::new(f64::from_bits(0x3fbc_71c7_1c71_c71c));
+
+#[total]
+#[inline]
+fn fast_two_sum(a: Real, b: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.fast_two_sum a b }
+{
+    let s = a + b;
+    let e = b - (s - a);
+    (s, e)
+}
+
+#[total]
+#[inline]
+fn row(number: u64, high: u64, low: u64) -> (Real, Real, Real)
+    ensures { result ≡ (specs.model.from_bits number, specs.model.from_bits high, specs.model.from_bits low) }
+{
+    (
+        MaybeNan::new(f64::from_bits(number)),
+        MaybeNan::new(f64::from_bits(high)),
+        MaybeNan::new(f64::from_bits(low)),
+    )
+}
+
+/// `ln(x)` as `(h, l)` from the bits of a normal `x` above 0, within `2^-65` of it relative.
+#[total]
+#[inline]
+fn fast_ln(bits: u64) -> (Real, Real)
+    ensures { result ≡ specs.model.fast_ln bits }
+{
+    let shifted = bits.wrapping_add(TO_FIRST);
+    let k = Real::new(((shifted >> 52) as u32) as f64) - BIAS;
+    let m = Real::new(f64::from_bits((shifted & 0x000f_ffff_ffff_ffff) + FIRST));
+    let [c, high, low] = LN_PARTS[((shifted >> 45) & 127) as usize];
+    let (c, high, low) = row(c, high, low);
+    let mh = (m + GRID) - GRID;
+    let a = mh * c - ONE;
+    let b = (m - mh) * c;
+    let r = a + b;
+    let whole = k * LN2_HI42 + high;
+    let small = k * LN2_LO42 + low;
+    let s = r * r;
+    let first = THIRD - r * QUARTER;
+    let second = FIFTH - r * SIXTH;
+    let third = SEVENTH - r * EIGHTH;
+    let series = first + s * (second + s * (third + s * NINTH));
+    let (h, e) = fast_two_sum(whole, r);
+    let half = (a * a) * HALF;
+    let (h, f) = fast_two_sum(h, -half);
+    let rest = (b * (a + r)) * HALF;
+    fast_two_sum(h, (s * r) * series + ((small + e) + (f - rest)))
+}
+
+/// The natural logarithm, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn ln(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.ln x) result }
+{
+    let z = Real::new(x);
+    if LEAST <= z && z <= MOST {
+        let (h, l) = fast_ln(z.to_bits());
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.to_bits());
+        }
+    }
+    ln_rare(x)
+}
+
+/// [`ln`] where its rounding test fails, and for the arguments that are not normal or not above 0.
+#[total]
+#[inline(never)]
+fn ln_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.ln x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x < 0.0 {
+        return f64::NAN;
+    }
+    x.ln_nearest()
+}

@@ -7,6 +7,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 FMATH = "crates/scx-num/src/fmath"
 EFT = "crates/scx-num/src/eft.rs"
 FMA_TEXT = "fn fma(a: f64, b: f64, c: f64) -> f64 { a.mul_add(b, c) }"
+AT_TEXT = (
+    "fn at<T: Copy + Default, const N: usize>(table: &[T; N], i: usize) -> T"
+    " { table.get(i).copied().unwrap_or_default() }"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -64,8 +68,7 @@ EXP = Unit(
         }
     },
     fixed={
-        ("dd", "at"): "fn at<T: Copy + Default, const N: usize>(table: &[T; N], i: usize) -> T"
-        " { table.get(i).copied().unwrap_or_default() }",
+        ("dd", "at"): AT_TEXT,
         ("eft", "fma"): FMA_TEXT,
         ("mod", "exp"): "fn exp(x: f64) -> f64 { exp::exp(x) }",
         ("mod", "exp2"): "fn exp2(x: f64) -> f64 { exp::exp2(x) }",
@@ -142,4 +145,50 @@ ROOTS = Unit(
     },
 )
 
-UNITS = (EXP, ROOTS)
+LOG = Unit(
+    name="log",
+    rust={
+        "log": f"{FMATH}/log.rs",
+        "ln_table": f"{FMATH}/ln_table.rs",
+        "tables": f"{FMATH}/tables.rs",
+        "dd": f"{FMATH}/dd.rs",
+        "mod": f"{FMATH}/mod.rs",
+        "eft": EFT,
+    },
+    rattle={"lib": "proofs/fmath_log/src/lib.rt", "rt_tables": "proofs/fmath_log/src/tables.rt"},
+    functions={
+        ("lib", "fast_two_sum"): "eft",
+        ("lib", "fast_ln"): "log",
+        ("lib", "ln"): "log",
+    },
+    imports={
+        "log": {
+            "fast_two_sum": "crate::eft",
+            "at": "super::dd",
+            "LN_PARTS": "super::ln_table",
+            "LN2_HI42": "super::tables",
+            "LN2_LO42": "super::tables",
+        }
+    },
+    fixed={
+        ("dd", "at"): AT_TEXT,
+        ("mod", "ln"): "fn ln(x: f64) -> f64 { log::ln(x) }",
+        ("lib", "row"): "fn row(number: u64, high: u64, low: u64) -> (Real, Real, Real)"
+        " { ( MaybeNan::new(f64::from_bits(number)), MaybeNan::new(f64::from_bits(high)),"
+        " MaybeNan::new(f64::from_bits(low)), ) }",
+        ("lib", "ln_rare"): "fn ln_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } if x < 0.0 { return f64::NAN; } x.ln_nearest() }",
+    },
+    heads={
+        "lib": "mod tables; use core::num::MaybeNan; use tables::LN_PARTS; type Real = MaybeNan<f64>;",
+        "rt_tables": "",
+    },
+    tables=("LN_PARTS",),
+    table_files=("ln_table", "rt_tables"),
+    not_proved=(
+        "of `ln`, the Rust `ln_rare`: `split`, `round_log` and `accurate.rs` (Rattle's copy calls its"
+        " own proved `ln_nearest`)",
+    ),
+)
+
+UNITS = (EXP, ROOTS, LOG)

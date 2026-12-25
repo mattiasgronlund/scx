@@ -1,38 +1,54 @@
 #!/usr/bin/env python3
 # Written for solidcorex. Apache-2.0.
-"""Writes the two tables of `fmath::exp` for its proof: as Rattle code, and as an AnTT list."""
+"""Writes the tables of `fmath` for their proofs: as Rattle code, and as AnTT lists."""
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ROOT / "crates/scx-num/src/fmath/tables.rs"
-RT = ROOT / "proofs/fmath_exp/src/tables.rt"
-ANTT = ROOT / "proofs/fmath_exp/specs/Tables.antt"
-text = open(SRC).read()
+FMATH = ROOT / "crates/scx-num/src/fmath"
 
 
-def table(name):
-    body = re.search(r"const %s: \[\(f64, f64\); (\d+)\] = \[(.*?)\n\];" % name, text, re.S)
-    bits = re.findall(r"from_bits\(0x([0-9a-f]{16})\)", body[2])
-    rows = list(zip(bits[::2], bits[1::2]))
-    assert len(rows) == int(body[1]), name
+def table(text, name):
+    """The entries of a table of pairs of `f64`, or of arrays of `u64`, as hexadecimal digits."""
+    head, count, body = re.search(
+        r"const %s: \[(\(f64, f64\)|\[u64; \d+\]); (\d+)\] = \[(.*?)\n\];" % name, text, re.S
+    ).groups()
+    width = 2 if head.startswith("(") else int(head[6:-1])
+    bits = re.findall(r"0x([0-9a-f]{16})", body)
+    rows = [bits[i : i + width] for i in range(0, len(bits), width)]
+    assert len(rows) == int(count) and len(rows[-1]) == width, name
     return rows
 
 
-tables = {n: table(n) for n in ("EXP2_I", "EXP2_J")}
-with open(RT, "w") as f:
-    f.write("//! Generated from `fmath/tables.rs` by `gen_tables.py`: do not edit.\n")
-    f.write("//! The bits of `2^(i/4096)` and of `2^(j/128)`, as (high, low) pairs.\n")
-    for name, rows in tables.items():
-        f.write(f"\npub(crate) const {name}: &[[u64; 2]; {len(rows)}] = &[\n")
-        for a, b in rows:
-            f.write(f"    [0x{a}, 0x{b}],\n")
-        f.write("];\n")
-with open(ANTT, "w") as f:
-    f.write("-- Generated from `fmath/tables.rs` by `gen_tables.py`: do not edit.\n")
-    f.write("from Prim.Native.Nat use ℕ\nfrom std.List use List, [], ◌∷◌\n")
-    for name, rows in tables.items():
-        low = name.lower()
-        f.write(f"\nabbrev pub {low} : List (List ℕ)\n{low} = [\n    ")
-        f.write(",\n    ".join(f"[ 0x{a}, 0x{b} ]" for a, b in rows))
-        f.write("\n  ]\n")
+def write(source, crate, about, names):
+    text = (FMATH / source).read_text()
+    tables = {n: table(text, n) for n in names}
+    with open(ROOT / "proofs" / crate / "src/tables.rt", "w") as f:
+        f.write(f"//! Generated from `fmath/{source}` by `gen_tables.py`: do not edit.\n//! {about}\n")
+        for name, rows in tables.items():
+            f.write(f"\npub(crate) const {name}: &[[u64; {len(rows[0])}]; {len(rows)}] = &[\n")
+            for row in rows:
+                f.write(f"    [{', '.join('0x' + x for x in row)}],\n")
+            f.write("];\n")
+    with open(ROOT / "proofs" / crate / "specs/Tables.antt", "w") as f:
+        f.write(f"-- Generated from `fmath/{source}` by `gen_tables.py`: do not edit.\n")
+        f.write("from Prim.Native.Nat use ℕ\nfrom std.List use List, [], ◌∷◌\n")
+        for name, rows in tables.items():
+            low = name.lower()
+            f.write(f"\nabbrev pub {low} : List (List ℕ)\n{low} = [\n    ")
+            f.write(",\n    ".join(f"[ {', '.join('0x' + x for x in row)} ]" for row in rows))
+            f.write("\n  ]\n")
+
+
+write(
+    "tables.rs",
+    "fmath_exp",
+    "The bits of `2^(i/4096)` and of `2^(j/128)`, as (high, low) pairs.",
+    ("EXP2_I", "EXP2_J"),
+)
+write(
+    "ln_table.rs",
+    "fmath_log",
+    "The bits of `c` near `1/m` for each part, and of `-ln(c)` as a high and a low part.",
+    ("LN_PARTS",),
+)

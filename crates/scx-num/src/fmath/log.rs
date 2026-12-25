@@ -7,9 +7,14 @@
 //! from a table, so `r = m c - 1` is exact (one two-product) with `|r| < 1/128`, and
 //! `ln(x) = e ln(2) - ln(c) + log1p(r)`, the series to `r^11`. The two intervals next
 //! to 1 use `c = 1`, so `ln` keeps its relative accuracy near 1.
+//!
+//! [`ln`] itself first tries [`fast_ln`], which has a table of its own with short `c`. Its
+//! reduction and series follow the logarithm of Rattle
+//! (<https://github.com/anthropics/rattle>, commit `3237c149`, Apache-2.0).
 
 use super::accurate;
 use super::dd::{self, at};
+use super::ln_table::LN_PARTS;
 use super::tables::{
     INV_LN2, INV_LN10, LN_FOLD, LN_TAB, LN2_HI42, LN2_LO42, LOG10_2_HI42, LOG10_2_LO42,
 };
@@ -136,8 +141,76 @@ pub(super) fn ln_radius(h: f64) -> f64 {
     radius(h, LN_ABS)
 }
 
-/// `ln(x)`.
+/// The bits of the first double of part 0 of [`LN_PARTS`], 0.708984375.
+const FIRST: u64 = 0x3fe6_b000_0000_0000;
+/// The bits of 1 less [`FIRST`].
+const TO_FIRST: u64 = 0x0009_5000_0000_0000;
+const BIAS: f64 = 1023.0;
+/// `1.5 2^28`: a double near 1 plus this keeps its first 24 places.
+const GRID: f64 = 402_653_184.0;
+/// `1 + 129 2^-18`: the factor of the low part in the rounding test of [`ln`].
+const CLEAR: f64 = f64::from_bits(0x3ff0_0204_0000_0000);
+const THIRD: f64 = f64::from_bits(0x3fd5_5555_5555_5555);
+const FIFTH: f64 = f64::from_bits(0x3fc9_9999_9999_999a);
+const SIXTH: f64 = f64::from_bits(0x3fc5_5555_5555_5555);
+const SEVENTH: f64 = f64::from_bits(0x3fc2_4924_9249_2492);
+const NINTH: f64 = f64::from_bits(0x3fbc_71c7_1c71_c71c);
+
+/// `ln(x)` as `(h, l)` from the bits of a normal `x` above 0, within `2^-65` of it relative
+/// (proved in `proofs/fmath_log`).
+///
+/// `x = 2^k m` with `m` in `[0.708, 1.418)`, and `ln(x) = k ln(2) - ln(c) + ln(1 + r)` with
+/// `r = m c - 1` and `|r| < 0.0053`. No step needs a fused multiply-add: `m` splits into 24
+/// places and a rest, so both products with `c` are exact, and so is the half square of `a`.
+#[inline]
+fn fast_ln(bits: u64) -> (f64, f64) {
+    let shifted = bits.wrapping_add(TO_FIRST);
+    let k = f64::from((shifted >> 52) as u32) - BIAS;
+    let m = f64::from_bits((shifted & 0x000f_ffff_ffff_ffff) + FIRST);
+    let [c, high, low] = at(&LN_PARTS, ((shifted >> 45) & 127) as usize).map(f64::from_bits);
+    // r = a + b, each part exact.
+    let mh = (m + GRID) - GRID;
+    let a = mh * c - 1.0;
+    let b = (m - mh) * c;
+    let r = a + b;
+    let whole = k * LN2_HI42 + high;
+    let small = k * LN2_LO42 + low;
+    // ln(1 + r) = r - r^2/2 + r^3 (1/3 - r/4 + ... + r^6/9)
+    let s = r * r;
+    let first = THIRD - r * 0.25;
+    let second = FIFTH - r * SIXTH;
+    let third = SEVENTH - r * 0.125;
+    let series = first + s * (second + s * (third + s * NINTH));
+    let (h, e) = fast_two_sum(whole, r);
+    // r^2/2 = a^2/2 + b (a + r)/2, where the first part is exact.
+    let half = (a * a) * 0.5;
+    let (h, f) = fast_two_sum(h, -half);
+    let rest = (b * (a + r)) * 0.5;
+    fast_two_sum(h, (s * r) * series + ((small + e) + (f - rest)))
+}
+
+/// The natural logarithm, correctly rounded: that of [`fast_ln`] when its rounding test
+/// passes, else [`ln_rare`].
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
 pub(super) fn ln(x: f64) -> f64 {
+    if f64::MIN_POSITIVE <= x && x <= f64::MAX {
+        let (h, l) = fast_ln(x.to_bits());
+        if h + l * CLEAR == h {
+            return h;
+        }
+    }
+    ln_rare(x)
+}
+
+/// [`ln`] where its rounding test fails, and for the arguments that are not normal or not
+/// above 0.
+#[cold]
+#[inline(never)]
+fn ln_rare(x: f64) -> f64 {
     if let Some(v) = special(x) {
         return v;
     }
@@ -231,4 +304,60 @@ pub(super) fn log(x: f64, base: f64) -> f64 {
     }
     let (h, l) = dd::div(ln_dd(x), ln_dd(base));
     dd::round_or(h, l, ERR, || accurate::log(x, base))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fast_check::{count, hard_cases, log_uniform, ulps};
+    use super::*;
+    use crate::hash::Rng;
+
+    /// `ln` against the path that it had alone before, bit for bit.
+    fn run(n: u64) {
+        let check = |x: f64| {
+            let (got, want) = (ln(x), ln_rare(x));
+            assert_eq!(got.to_bits(), want.to_bits(), "ln({x:e})");
+        };
+        let mut failed = 0;
+        let mut r = Rng::new(0x2195_01e5);
+        for i in 0..n {
+            let most = if i % 2 == 0 { 1022.0 } else { 2.0 };
+            let x = log_uniform(&mut r, -most, most).abs();
+            check(x);
+            let (h, l) = fast_ln(x.to_bits());
+            failed += u64::from(h + l * CLEAR != h);
+            // Here some logarithms lie near a tie, because `x - 1` has few bits.
+            check(1.0 + log_uniform(&mut r, -53.0, -4.0));
+        }
+        println!("ln: the rounding test failed for {failed} of {n}");
+        assert!(failed < n / 500 + 10);
+        // The ends of each part of the table, in some binades, and the ends of the range.
+        for part in 0..=128 {
+            for binade in [0, 1, 2, 1022, 1023, 1024, 2045] {
+                let first = (FIRST - (1022 << 52)) + (part << 45) + (binade << 52);
+                (-3..=3).for_each(|i| check(ulps(f64::from_bits(first), i)));
+            }
+        }
+        (0..=200).for_each(|i| check(ulps(f64::MAX, -i)));
+        (-200..=200).for_each(|i| check(ulps(f64::MIN_POSITIVE, i)));
+        (-200..=200).for_each(|i| check(ulps(1.0, i)));
+        hard_cases("log").into_iter().for_each(check);
+        for x in [0.0, -0.0, -1.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            check(x);
+        }
+        assert_eq!(ln(1.0).to_bits(), 0);
+        assert_eq!(ln(0.0), f64::NEG_INFINITY);
+        assert_eq!(ln(-1.0).to_bits(), f64::NAN.to_bits());
+    }
+
+    #[test]
+    fn fast_path_changes_no_bit() {
+        run(count(20_000));
+    }
+
+    #[test]
+    #[ignore = "minutes; for release builds"]
+    fn fast_path_changes_no_bit_long() {
+        run(count(100_000_000));
+    }
 }

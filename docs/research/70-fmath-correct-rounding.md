@@ -139,6 +139,17 @@ tail is evaluated to `2^-52.5 |r|^3`. The probe saw `2^-74.7` and `2^-66.95`. Th
 - For `e = 0`, `|h| < 2^-9` gets a relative ball at `2^-65.5`. Elsewhere the ball is
   `abs + 2^-98 |h|`, with `abs` = `2^-72.5`, `2^-71.94` or `2^-73.68` in each function's units.
 
+**12-25: `ln` has a fast path of its own**, `fast_ln`, within `2^-65` relative for every normal `x`
+above 0. A copy in Rattle is proved, with `ln` (`proofs/fmath_log`). The text above now holds for
+`ln_rare`, which takes over where the test of `fast_ln` fails (1 call in 2,000).
+
+- **The table** has `c` with at most 9 significant bits, after Rattle's. So no step needs a fused
+  multiply-add: `m` splits into 24 places and a rest, and both products with `c` are exact.
+- **The series** goes to `r^9`, for `|r| < 0.0053`. The half square is exact for the 24 places, and the
+  rest of it is below `2^-31`.
+- **Next to 1** more logarithms are near a tie. For `x = 1 + d` with `d` below `2^-46`, 6 in 100 are
+  within `2^-64` of one, because `d` has few bits. These calls take the rare path.
+
 ### 4.2a `exp_m1`, `ln_1p`, `log`, `asinh`, `acosh`, `atanh` (12-22, PF5073)
 
 | path | bound | radius |

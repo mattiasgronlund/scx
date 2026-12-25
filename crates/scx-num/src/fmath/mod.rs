@@ -22,7 +22,7 @@
 //! inputs below the multi-precision path ran for under 0.04% of calls, the tighter
 //! double-double for under 2%.
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
-//! every input. `proofs/` holds the proofs of the three and of `exp2`.
+//! every input. `proofs/` holds the proofs of the three, and of `exp2` and `ln`.
 //! `cos` and `acos` keep a plain-double fast path ahead of the double-double,
 //! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
 //! and each bound's proof.
@@ -100,8 +100,8 @@
 //! 114, `hypot` 188 to 179, `powf` 444 to 466, `powi` 351 to 368.
 //!
 //! Some functions have new fast paths since. MEASURED 2026-12-25 on a Ryzen 9 3900X, one core
-//! pinned, 4,096 random inputs in `[-10, 10]`, best of 200 passes, in ns before and after, for
-//! calls that each wait for the one before and for independent calls. The targets are the
+//! pinned, 4,096 random inputs in `[-10, 10]` (`ln`: `[0, 20]`), best of 200 passes, in ns
+//! before and after, for calls that each wait for the one before and for independent calls. The targets are the
 //! default x86-64 one and `wasm32-wasip1` under wasmtime 49:
 //!
 //! | function | x86-64, waiting | x86-64, independent | wasm32, waiting | wasm32, independent |
@@ -110,6 +110,7 @@
 //! | `exp2` | 29.9 to 20.4 | 15.6 to 12.9 | 36.3 to 21.4 | 24.2 to 16.0 |
 //! | `hypot` | 30.0 to 17.2 | 17.4 to 9.3 | 36.6 to 21.0 | 25.6 to 12.2 |
 //! | `cbrt` | 32.6 to 23.3 | 16.1 to 13.4 | 36.4 to 23.8 | 20.5 to 14.0 |
+//! | `ln` | 32.6 to 14.7 | 21.8 to 10.5 | 38.3 to 14.8 | 26.4 to 10.5 |
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -137,6 +138,7 @@ mod fast_check;
 mod gamma;
 mod hyper;
 mod inverse;
+mod ln_table;
 mod log;
 mod pow;
 mod root;

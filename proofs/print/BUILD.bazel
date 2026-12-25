@@ -5,6 +5,7 @@ rattle_binary(
     fallback = False,
     deps = [
         "//fmath_exp",
+        "//fmath_log",
         "//fmath_root",
         "@rattle//library/std",
     ],
