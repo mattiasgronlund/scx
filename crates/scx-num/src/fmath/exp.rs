@@ -52,8 +52,8 @@ pub(super) fn exp_core(xh: f64, xl: f64) -> ((f64, f64), i32) {
 //
 // One expression differs from Fushimi's: `fast_exp` counts its steps from `FROM`, not in the
 // low 32 bits. With it, a copy of `fast_exp`, `round_near` and `exp` in Rattle is proved
-// correctly rounded for every `x`, with an FMA and with Rattle's own search for the rest. No
-// proof reads this file itself.
+// correctly rounded for every `x`, with an FMA and with Rattle's own search for the rest. It is
+// in `proofs/` at the root; `proofs/compare.py` refuses a change here that is not made there.
 //
 // The reduction and the split into two tables are those of CORE-MATH's `exp` (P. Zimmermann
 // et al., `src/binary64/exp/exp.c`, MIT licence); no constant or table is copied from it.

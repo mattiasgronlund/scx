@@ -1,0 +1,144 @@
+//! `exp` of solidcorex's `fmath`, with a proof that it is correctly rounded.
+//!
+//! The functions follow `crates/scx-num/src/fmath/exp.rs` line by line. `Real` is an `f64`
+//! whose operations need no proof that they give no NaN.
+
+mod tables;
+
+use core::num::MaybeNan;
+use tables::{EXP2_I, EXP2_J};
+
+type Real = MaybeNan<f64>;
+
+const LEAST: Real = -707.0;
+const MOST: Real = 709.0;
+const HALF: Real = 0.5;
+const ZERO: Real = 0.0;
+/// `2^-54`: below it in magnitude, `e^x` rounds to 1.
+const TINY_EXP: Real = MaybeNan::new(f64::from_bits(0x3c90_0000_0000_0000));
+const C1: Real = MaybeNan::new(f64::from_bits(0x3f26_2e42_fec0_0000));
+const C2: Real = MaybeNan::new(f64::from_bits(0x3d3d_1cf7_9abc_9e3b));
+const INV: Real = MaybeNan::new(f64::from_bits(0x40b7_1547_652b_82fe));
+const P3: Real = MaybeNan::new(f64::from_bits(0x3fc5_5555_5555_5555));
+const P4: Real = MaybeNan::new(f64::from_bits(0x3fa5_5555_5555_5555));
+const SHIFTER: Real = 6_755_399_441_055_744.0;
+/// The bits of `SHIFTER`, less `4096 * 1200`.
+const FROM: u64 = 0x4338_0000_0000_0000 - 4_915_200;
+const NEAR1: Real = MaybeNan::new(f64::from_bits(0x3c9f_ffc0_0000_0000));
+const NEAR0: Real = MaybeNan::new(f64::from_bits(0x3c8f_ff80_0000_0000));
+
+#[total]
+#[inline]
+fn fast_two_sum(a: Real, b: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.fast_two_sum a b }
+{
+    let s = a + b;
+    let e = b - (s - a);
+    (s, e)
+}
+
+#[total]
+#[inline]
+fn two_prod_err(a: Real, b: Real, p: Real) -> Real
+    ensures { result ≡ specs.model.two_prod_err a b p }
+{
+    a.mul_add(b, -p)
+}
+
+#[total]
+#[inline]
+fn row(high: u64, low: u64) -> (Real, Real)
+    ensures { result ≡ (specs.model.from_bits high, specs.model.from_bits low) }
+{
+    (
+        MaybeNan::new(f64::from_bits(high)),
+        MaybeNan::new(f64::from_bits(low)),
+    )
+}
+
+/// `y 2^(k / 4096)`, whose exponent `e` is `k / 4096 - 1200`.
+#[total]
+#[inline]
+fn pow2(e: i32) -> Real
+    requires { specs.IsExponent e }
+    ensures { result ≡ specs.model.pow2 e }
+{
+    MaybeNan::new(f64::from_bits(((1023 + i64::from(e)) as u64) << 52))
+}
+
+/// `e^zh` as `(h, l, e)`: `e^zh 2^-e` is within `2^-68` of `h + l`.
+#[total]
+#[inline]
+fn fast_exp(zh: Real, zl: Real) -> Option<(Real, Real, i32)>
+    requires { specs.IsLittle zl }
+    ensures { specs.IsNear zh zl result }
+{
+    if !(LEAST <= zh && zh <= MOST) {
+        return None;
+    }
+    let ks = zh * INV + SHIFTER;
+    let kf = ks - SHIFTER;
+    let n = ks.to_bits() - FROM;
+    let rh = zh - kf * C1;
+    let rl = zl - kf * C2;
+    let rr = rh + rl;
+    let q = rr * rr * (HALF + rr * (P3 + rr * P4));
+    let (s, t) = fast_two_sum(1.0, rh);
+    let pl = (t + rl) + q;
+    let [a1h, a1l] = EXP2_I[(n & 63) as usize];
+    let [a2h, a2l] = EXP2_J[(((n >> 6) & 63) << 1) as usize];
+    let (a1h, a1l) = row(a1h, a1l);
+    let (a2h, a2l) = row(a2h, a2l);
+    let th = a1h * a2h;
+    let tl = two_prod_err(a1h, a2h, th) + (a1h * a2l + a1l * a2h);
+    let ph = s * th;
+    let low = two_prod_err(s, th, ph) + (s * tl + pl * th);
+    let (h, l) = fast_two_sum(ph, low);
+    Some((h, l, (n >> 12) as i32 - 1200))
+}
+
+/// `h 2^e`, if all that is within `2^-68` of `h + l` rounds to `h`.
+#[total]
+#[inline]
+fn round_near(h: Real, l: Real, e: i32) -> Option<Real>
+    requires { specs.IsExponent e }
+    ensures { result ≡ specs.model.round_near h l e }
+{
+    let above = if h >= 1.0 { NEAR1 } else { NEAR0 };
+    let below = if h > 1.0 { NEAR1 } else { NEAR0 };
+    if l < above && l > -below {
+        Some(h * pow2(e))
+    } else {
+        None
+    }
+}
+
+/// `e^x`, the nearest `f64` for every argument.
+#[total]
+#[inline]
+pub fn exp(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.exp x) result }
+{
+    let z = Real::new(x);
+    if z.abs() < TINY_EXP {
+        return 1.0;
+    }
+    if let Some((h, l, e)) = fast_exp(z, ZERO) {
+        if let Some(r) = round_near(h, l, e) {
+            return f64::from_bits(r.to_bits());
+        }
+    }
+    exp_rare(x)
+}
+
+/// [`exp`] where its rounding test fails and outside `[-707, 709]`.
+#[total]
+#[inline(never)]
+fn exp_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.exp x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.exp_nearest()
+}

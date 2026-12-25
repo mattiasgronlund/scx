@@ -1,0 +1,97 @@
+-- A product with a power of two is exact, and what rounds to h before it rounds to the product after.
+from Prim.Native.Nat use ℕ, ◌^◌
+use Prim.Native.Nat as N
+from Rattle.fmath_exp.crate.proofs.Half use half_above, half_below
+from RattleFloats.Ieee use Float, binary64
+from Rattle.fmath_exp.specs use IsExponent, IsNear
+use Rattle.fmath_exp.specs.Model as model
+from RattleFloats.Proofs.Compare use le_iff, lt_iff
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg, Held-val, canonicalize_finite
+from RattleFloats.Proofs.FloatOps use mul_val
+from RattleFloats.Proofs.Held use Held-power, Multiple_above, half
+from RattleFloats.Proofs.Patterns use of_bits_power
+from RattleFloats.Proofs.Fractions use //_same
+from RattleFloats.Proofs.Real use rat-mul, rat_mono
+from RattleFloats.Proofs.Rounding use fl_mono
+use RattleFloats.Solve.Real as S
+from RattleSep.Proofs.Ieee.Fits use mul-fits
+use RattleIeee.Arithmetic as F
+from RattleIntegers.Integer use ℤ, pos, positive_part, ◌+ℤ◌
+from RattleFloats.Proofs.Exact use //_pos, Multiple
+from RattleFloats.Proofs.Results use fl_doubled, round_rat_of_fl
+from RattleFloats.Proofs.RoundRat use round_rat-val
+from RattleFloats.Rounds use Rounds, round_rat
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use pow-add, pow_mono, pow_pos
+from RattleFloats.Tracking use tests
+from RattleFloats.Value use fl, largest, least_normal, step, val
+from reals.Rational.Rat use abs, nat, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌≤◌
+use reals.Rational.RatLaws as QL
+from reals.Rational.RatLaws use ℚ_algebra, ≤_antisymm
+use reals.Solver.Order as Ord
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub power : ℕ → ℚ
+power n = (2 ^ n) // (2 ^ 1200)
+
+pub power-pos : (n : ℕ) → 𝟘 < power n
+power-pos n = //_pos _ _ (pow_pos n) (pow_pos 1200)
+
+small_enough :
+    (least_normal binary64 ≤ 1 // (2 ^ 1022))
+    × (least_normal binary64 ≤ 1 // 4)
+    × (1 // (2 ^ 1020) ≤ power 180)
+unfolding tests
+small_enough = (tt, tt, tt)
+
+mod _ (n : ℕ) (lo : N.◌≤◌ 180 n) where
+  least : 1 // (2 ^ 1020) ≤ power n
+  least =
+      QL.≤_trans _ _ _ small_enough.2
+        (RattleFloats.Proofs.Rounding.//_mono _ _ (2 ^ 1200) (pow_mono lo))
+
+  -- Rounding goes through the factor.
+  pub fl_power : (q : ℚ) → 1 // 4 ≤ q → fl binary64 (q * power n) ≡ fl binary64 q * power n
+  fl_power q h =
+      let S = //_pos (2 ^ 1200) 1 (pow_pos 1200) omega in
+      let w = q * power n in
+      let e : nat (2 ^ 1200) * w ≡ nat (2 ^ n) * q =
+        lin (multiple q (QL.//-mul (2 ^ n) (2 ^ 1200) (pow_pos 1200))) (reify atom)
+          unfold follows in tt in
+      let P = power-pos n in
+      let small : 1 // (2 ^ 1022) ≤ w =
+        lin (h ✕ P & least & h) (reify atom) unfold follows in tt in
+      let big : least_normal binary64 ≤ abs w =
+        lin (small & Ord.≤-abs ℚ_algebra w & small_enough.0) (reify atom) unfold follows in tt in
+      let normal : least_normal binary64 ≤ abs q =
+        lin (h & Ord.≤-abs ℚ_algebra q & small_enough.1) (reify atom) unfold follows in tt in
+      let both : nat (2 ^ 1200) * fl binary64 w ≡ nat (2 ^ n) * fl binary64 q =
+        sym (fl_doubled binary64 1200 w big) ∙ ap (fl binary64) e ∙ fl_doubled binary64 n q normal in
+      let all : nat (2 ^ 1200) * fl binary64 w ≡ nat (2 ^ 1200) * (fl binary64 q * power n) =
+        lin (both & multiple (fl binary64 q) (QL.//-mul (2 ^ n) (2 ^ 1200) (pow_pos 1200))) (reify atom)
+          unfold follows in tt in
+      ≤_antisymm _ _ (Ord.mul_cancel ℚ_algebra _ _ _ S (lin all (reify atom) unfold follows in tt))
+        (Ord.mul_cancel ℚ_algebra _ _ _ S (lin all (reify atom) unfold follows in tt))
+
+-- ---- pow2
+pub moved : (e : ℤ) (n : ℕ)
+    → e +ℤ pos 1200 ≡ pos n
+    → N.◌≤◌ 178 n
+    → N.◌+◌ (positive_part (pos 1023 +ℤ e)) 177 ≡ n
+moved e n is lo = grind_qf
+
+pub pow2_is : (e : ℤ) (n : ℕ)
+    → e +ℤ pos 1200 ≡ pos n
+    → N.◌≤◌ 178 n
+    → N.◌≤◌ n 2223
+    → Good (model.pow2 e) × (val (model.pow2 e) ≡ power n)
+pow2_is e n is lo hi =
+    let m = N.◌-◌ n 177 in
+    let part : N.◌%◌ (N.◌*◌ (positive_part (pos 1023 +ℤ e)) (2 ^ 52)) (2 ^ 64) ≡ N.◌*◌ m (2 ^ 52) =
+      omega (moved e n is lo) in
+    let (G, v) = of_bits_power m omega omega in
+    let same : (2 ^ m) // (2 ^ 1023) ≡ power n =
+      //_same _ _ _ _ (pow_pos 1023) (pow_pos 1200)
+        (sym (pow-add 2 m 1200) ∙ ap {A = ℕ} (λ (k : ℕ). 2 ^ k) {x = N.◌+◌ m 1200} {y = N.◌+◌ n 1023} omega ∙ pow-add 2 n 1023) in
+    subst (λ b. Good (model.from_bits b) × (val (model.from_bits b) ≡ power n)) (sym part)
+      (subst (λ z. Good z × (val z ≡ power n)) (sym (canonicalize_finite _ G.0)) (G, v ∙ same))

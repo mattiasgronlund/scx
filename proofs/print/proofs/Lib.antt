@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.print.crate.needs use main-overflow_add-bits-goal, main-overflow_add-n-goal
+
+pub main-overflow_add-bits {𝓁} : main-overflow_add-bits-goal {𝓁}
+main-overflow_add-bits known = grind_qf
+
+pub main-overflow_add-n {𝓁} : main-overflow_add-n-goal {𝓁}
+main-overflow_add-n known = omega (known.loop-n-test.is)

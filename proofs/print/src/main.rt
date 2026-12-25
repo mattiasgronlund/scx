@@ -1,0 +1,20 @@
+//! Prints `exp` of 200,000 arguments as bits, to compare with the Rust code.
+
+#[unconfined]
+fn main() {
+    let mut s: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut n: u32 = 0;
+    while n < 200_000 {
+        s = s ^ (s << 13);
+        s = s ^ (s >> 7);
+        s = s ^ (s << 17);
+        // Three of four have an exponent from 2^-60 to 2^10, the others any.
+        let bits = if s & 3 == 0 {
+            s
+        } else {
+            (s & 0x800f_ffff_ffff_ffff) | ((963 + ((s >> 52) & 2047) % 70) << 52)
+        };
+        println!("{:016x} {:016x}", bits, fmath_exp::exp(f64::from_bits(bits)).to_bits());
+        n += 1;
+    }
+}

@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "print",
+    fallback = False,
+    deps = [
+        "//fmath_exp",
+        "@rattle//library/std",
+    ],
+)

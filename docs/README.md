@@ -49,7 +49,8 @@ Before handing off a change, follow the [pull request instructions](../AGENTS.md
 
 ## Where things are
 
-- This repository: code in `crates/`, `xtask/` and `prototypes/`; these documents in `docs/`.
+- This repository: code in `crates/`, `xtask/` and `prototypes/`; these documents in `docs/`; the proof of
+  `fmath::exp` in `proofs/`.
 - The difftest's pinned solidcore: a read-only checkout at `../sc-wt/scx-pin` beside this repository.
 - Raw data, probes and logs behind the research reports, and anything about the machines the work runs
   on, are kept outside this repository; the reports here say what was measured and how.

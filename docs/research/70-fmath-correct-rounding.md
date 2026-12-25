@@ -93,15 +93,15 @@ a polynomial of degree 4, and a direct test of `lo` against half a gap less `2^-
   transcription of Fushimi's Rust, which a reader compares with the code. It does not cover the
   copy here.
 - **A second proof, in Rattle.** A copy of `fast_exp`, `round_near` and `exp` in Rattle is proved
-  correctly rounded for every `x`. The proof is not in this repository, and no script compares the
-  two texts yet. It does not cover three parts of the Rust code: the product without an FMA (wasm
-  uses it), the path outside `[-707, 709]`, and `exact_exp.rs`. The copy calls Rattle's own
-  `exp_nearest` in place of the last two.
+  correctly rounded for every `x`. It is in `proofs/`, and `proofs/compare.py` (CI's `lint` job)
+  refuses a Rust text that is not the same as the proved one. The proof does not cover three parts
+  of the Rust code: the product without an FMA (wasm uses it), the path outside `[-707, 709]`, and
+  `exact_exp.rs`. The copy calls Rattle's own `exp_nearest` in place of the last two.
 - **What differs.** `fast_exp` counts its steps from `FROM`, not in the low 32 bits, because the
   Rattle proof needs a count that is never negative. The two forms agree on 20 million inputs and
-  take the same time, on x86-64 and on wasm. `exp` returns infinity at once above 709.7827.., the last `x` with a finite
-  result. Fushimi leaves `(709.7827.., 710)` to its slow phase. NaN results are the one quiet
-  NaN.
+  take the same time, on x86-64 and on wasm. `exp` returns infinity at once
+  above 709.7827.., the last `x` with a finite result. Fushimi leaves `(709.7827.., 710)` to its
+  slow phase. NaN results are the one quiet NaN.
 - **What stays.** `exp_core` serves the hyperbolic functions, `exp_m1` and `powf`.
 
 **12-25: the phase after it always decides.** `ziv` returns its last value where 512 bits do not

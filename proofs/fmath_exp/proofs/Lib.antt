@@ -1,0 +1,150 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod Basics
+mod Half
+mod Scaled
+mod Decided
+mod Rows
+mod Root
+mod Table
+mod Kernel
+mod Sums
+mod Reduced
+mod Joined
+mod Fast
+mod Top
+from Rattle.fmath_exp.crate.proofs.Fast use is_count, it, large_word, in_table, masked, returned
+from Rattle.fmath_exp.specs.Tables use exp2_i, exp2_j
+from Prim.Native.Nat use bit_and, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Elementary use Nearest64, exp
+from RattleIeee.Compare use lt
+from std.Bool use true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.fmath_exp.crate.proofs.Top use decided, exponent, near_zero, of_nan, tiny, zero_little
+from Rattle.fmath_exp.specs use IsNear
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit
+from Rattle.fmath_exp.crate.needs use
+    exp-fast_exp-requires-goal, exp-returns-goal, exp-returns-in-Some-goal, exp-returns-then-abs-TINY_EXP-goal,
+    exp-round_near-requires-goal, exp_rare-returns-goal, exp_rare-returns-then-is_nan-goal,
+    fast_exp-returns-else-LEAST-zh-goal, fast_exp-overflow_sub-n-goal, fast_exp-cast-n-goal, fast_exp-in_bounds-value-goal, fast_exp-cast-n-2-goal, fast_exp-in_bounds-value-2-goal, fast_exp-cast-result-goal, fast_exp-overflow_sub-result-goal, fast_exp-returns-goal,
+    fast_two_sum-returns-goal, pow2-cast-result-goal, pow2-overflow_add-result-goal, pow2-returns-goal,
+    round_near-pow2-requires-goal, round_near-returns-goal, row-returns-goal, two_prod_err-returns-goal
+
+pub fast_two_sum-returns {𝓁} : fast_two_sum-returns-goal {𝓁}
+fast_two_sum-returns known = grind_qf
+
+pub two_prod_err-returns {𝓁} : two_prod_err-returns-goal {𝓁}
+two_prod_err-returns known = grind_qf
+
+pub row-returns {𝓁} : row-returns-goal {𝓁}
+row-returns known = grind_qf
+
+pub pow2-overflow_add-result {𝓁} : pow2-overflow_add-result-goal {𝓁}
+pow2-overflow_add-result known = grind_qf
+
+pub pow2-cast-result {𝓁} : pow2-cast-result-goal {𝓁}
+pow2-cast-result known = grind_qf
+
+pub pow2-returns {𝓁} : pow2-returns-goal {𝓁}
+pow2-returns known = grind_qf
+
+pub round_near-pow2-requires {𝓁} : round_near-pow2-requires-goal {𝓁}
+round_near-pow2-requires known = known.requires
+
+pub round_near-returns {𝓁} : round_near-returns-goal {𝓁}
+round_near-returns known = grind_qf
+
+pub fast_exp-returns-else-LEAST-zh {𝓁} : fast_exp-returns-else-LEAST-zh-goal {𝓁}
+fast_exp-returns-else-LEAST-zh known = tt
+
+pub fast_exp-overflow_sub-n {𝓁} : fast_exp-overflow_sub-n-goal {𝓁}
+fast_exp-overflow_sub-n known =
+    let e = is_count known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is
+      known.requires known.to_bits.result known.to_bits.range (cc only (known.to_bits.ensures.value, known.ks.is)) in e.0
+
+pub fast_exp-cast-n {𝓁} : fast_exp-cast-n-goal {𝓁}
+fast_exp-cast-n known = omega only (masked known.n.result, large_word known.target)
+
+pub fast_exp-in_bounds-value {𝓁} : fast_exp-in_bounds-value-goal {𝓁}
+fast_exp-in_bounds-value known = omega only (masked known.n.result)
+
+pub fast_exp-cast-n-2 {𝓁} : fast_exp-cast-n-2-goal {𝓁}
+fast_exp-cast-n-2 known = omega only (masked (known.n.result / 64), large_word known.target)
+
+pub fast_exp-in_bounds-value-2 {𝓁} : fast_exp-in_bounds-value-2-goal {𝓁}
+fast_exp-in_bounds-value-2 known = omega only (masked (known.n.result / 64))
+
+pub fast_exp-cast-result {𝓁} : fast_exp-cast-result-goal {𝓁}
+fast_exp-cast-result known =
+    let e = is_count known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is
+      known.requires known.to_bits.result known.to_bits.range (cc only (known.to_bits.ensures.value, known.ks.is)) in
+    let c : known.n.result ≡ (it known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is known.requires).count =
+      known.n.is ∙ e.1 in
+    let r = (it known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is known.requires).range in
+    let small : known.n.result / 4096 < 2223 = omega only (c, r) in
+    grind_qf
+
+pub fast_exp-overflow_sub-result {𝓁} : fast_exp-overflow_sub-result-goal {𝓁}
+fast_exp-overflow_sub-result known =
+    let e = is_count known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is
+      known.requires known.to_bits.result known.to_bits.range (cc only (known.to_bits.ensures.value, known.ks.is)) in
+    let c : known.n.result ≡ (it known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is known.requires).count =
+      known.n.is ∙ e.1 in
+    let r = (it known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is known.requires).range in
+    let small : known.n.result / 4096 < 2223 = omega only (c, r) in
+    grind_qf
+
+pub fast_exp-returns {𝓁} : fast_exp-returns-goal {𝓁}
+fast_exp-returns known =
+    let e = is_count known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is
+      known.requires known.to_bits.result known.to_bits.range (cc only (known.to_bits.ensures.value, known.ks.is)) in
+    let n = known.n.result in
+    let i : bit_and n 63 ≡ n % 64 = masked n in
+    let j : bit_and (n / 64) 63 * 2 % (2 ^ 64) ≡ 2 * (n / 64 % 64) = omega only (masked (n / 64)) in
+    returned known.args.zh known.args.zl known.ranges.zh.0 known.if-LEAST-zh.is known.if-zh-MOST.is known.requires n
+      known.row-a1h.result.0 known.row-a1h.result.1 known.row-a2h.result.0 known.row-a2h.result.1
+      known.fast_two_sum-h.result.0 known.fast_two_sum-h.result.1 (known.n.is ∙ e.1)
+      (ap (λ r. r.0) known.row-a1h.ensures.value
+        ∙ in_table exp2_i _ 0 _ _ _ i known.element-value.is known.element-value-2.is)
+      (ap (λ r. r.1) known.row-a1h.ensures.value
+        ∙ in_table exp2_i _ 1 _ _ _ i known.element-value.is known.element-value-3.is)
+      (ap (λ r. r.0) known.row-a2h.ensures.value
+        ∙ in_table exp2_j _ 0 _ _ _ j known.element-value-4.is known.element-value-5.is)
+      (ap (λ r. r.1) known.row-a2h.ensures.value
+        ∙ in_table exp2_j _ 1 _ _ _ j known.element-value-4.is known.element-value-6.is)
+      (rw (known.fast_two_sum-h.ensures.value, known.low.is, known.two_prod_err-2.ensures.value, known.ph.is,
+        known.tl.is, known.two_prod_err.ensures.value, known.th.is, known.pl.is, known.fast_two_sum-s.ensures.value,
+        known.q.is, known.rr.is, known.rl.is, known.rh.is, known.kf.is, known.ks.is) refl)
+      (rw (known.fast_two_sum-h.ensures.value, known.low.is, known.two_prod_err-2.ensures.value, known.ph.is,
+        known.tl.is, known.two_prod_err.ensures.value, known.th.is, known.pl.is, known.fast_two_sum-s.ensures.value,
+        known.q.is, known.rr.is, known.rl.is, known.rh.is, known.kf.is, known.ks.is) refl)
+
+pub exp-returns-then-abs-TINY_EXP {𝓁} : exp-returns-then-abs-TINY_EXP-goal {𝓁}
+exp-returns-then-abs-TINY_EXP known =
+    near_zero known.args.x known.new-z.result (sym known.new-z.ensures.value)
+      (subst (λ w. lt w tiny ≡ true) known.abs.ensures.value known.if-abs-TINY_EXP.is)
+
+pub exp-fast_exp-requires {𝓁} : exp-fast_exp-requires-goal {𝓁}
+exp-fast_exp-requires known = zero_little
+
+pub exp-round_near-requires {𝓁} : exp-round_near-requires-goal {𝓁}
+exp-round_near-requires known =
+    exponent known.in-Some.field-0.0 known.in-Some.field-0.1 known.new-z.result (lit 0) known.in-Some.field-0.2
+      (subst (IsNear known.new-z.result (lit 0)) known.in-Some.is known.fast_exp.ensures.value)
+
+pub exp-returns-in-Some {𝓁} : exp-returns-in-Some-goal {𝓁}
+exp-returns-in-Some known =
+    subst (Nearest64 (exp known.args.x)) (sym known.from_bits.ensures.value)
+      (decided known.args.x known.new-z.result known.in-Some.field-0.0 known.in-Some.field-0.1 known.in-Some-round_near.field-0 known.in-Some.field-0.2 known.to_bits.result
+        (sym known.new-z.ensures.value)
+        (subst (IsNear known.new-z.result (lit 0)) known.in-Some.is known.fast_exp.ensures.value)
+        (sym known.round_near.ensures.value ∙ known.in-Some-round_near.is) known.to_bits.ensures.value)
+
+pub exp-returns {𝓁} : exp-returns-goal {𝓁}
+exp-returns known = known.exp_rare.ensures.value
+
+pub exp_rare-returns {𝓁} : exp_rare-returns-goal {𝓁}
+exp_rare-returns known = known.exp_nearest.ensures.value
+
+pub exp_rare-returns-then-is_nan {𝓁} : exp_rare-returns-then-is_nan-goal {𝓁}
+exp_rare-returns-then-is_nan known = of_nan known.args.x _ grind_qf refl
