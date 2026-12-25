@@ -1,17 +1,20 @@
--- What passes the rounding test of `ln` is the nearest float.
+-- What passes the rounding test of a logarithm is the nearest float.
 -- `one_or_away` and `near_cut` are after `Ln/Wide.antt` and `WideLn/Basics.antt` of Rattle's `core` (commit 3237c149).
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
 from Rattle.core.specs.Lemmas.Numbers.Elementary.Basics use size_pos, val-negative
+from Rattle.core.specs.Lemmas.Numbers.Elementary.LogConstants use inv_ln_10_near, inv_ln_2_near
 from Rattle.core.specs.Lemmas.Numbers.Elementary.Powers use ln-one
 from Rattle.core.specs.Numbers.Elementary use Nearest64
 use Rattle.core.specs.Numbers.Elementary as elementary
 use Rattle.core.specs.Numbers.Elementary.Functions as Functions
 use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops
 from Rattle.fmath_log.crate.proofs.Reduce use Cut, Far-size, center_size, cut
-from Rattle.fmath_log.crate.proofs.Wide use evaluated
+from Rattle.fmath_log.crate.proofs.Times use Factor, times_near
+from Rattle.fmath_log.crate.proofs.Wide use Sized, evaluated
 use Rattle.fmath_log.specs.Model as M
+from Rattle.fmath_shared.specs.About use moved
 from Rattle.fmath_shared.specs.Is use sides
 from Rattle.fmath_shared.specs.LogTaylor use widest
 from Rattle.fmath_shared.specs.Pairs use IsNormal
@@ -26,7 +29,7 @@ use RattleFloats.Proofs.Real as Real
 from RattleFloats.Proofs.RoundRat use same_val
 from RattleFloats.Rounds use Rounds, bit, round_rat
 use RattleFloats.Solve.Rat as Rat
-from RattleFloats.Solve.Real use atom, follows, lin, of_≡, ◌&◌, ◌✕◌
+from RattleFloats.Solve.Real use atom, follows, lin, multiple, of_≡, ◌&◌, ◌✕◌
 from RattleFloats.Tracking use tests
 from RattleFloats.Value use IsFinite, least_normal, step, val
 from RattleIeee.Compare use eq, le
@@ -34,7 +37,7 @@ from RattleIeee.Float use is_nan
 from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
 from reals.Dedekind use ℝ
 from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
-from reals.Field.CompleteField use abs, rat, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.CompleteField use abs, inv, rat, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
 from reals.Rational.Dec use T
 use reals.Rational.Rat as Q
 from reals.Rational.Rat use computes, nat, ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌//◌, ◌≤◌ as ◌≤ℚ◌
@@ -97,7 +100,7 @@ near_cut : (x : ℚ) (w t a b : Float)
     → Cut x w t a b
     → Q.◌<◌ Q.𝟘 x
     → 1 // (2 ^ 53) ≤ℚ Q.abs (x -ℚ Q.𝟙)
-    → IsNormal (bit 65) (Functions.ln x) (M.joined w t a b)
+    → Sized (bit 66) (Functions.ln x) (M.joined w t a b)
 near_cut x w t a b it X apart =
     let z = val a +ℚ val b in
     let ζ = Q.abs z in
@@ -147,19 +150,15 @@ near_cut x w t a b it X apart =
             (lin is (reify atom) unfold follows in tt, lin is (reify atom) unfold follows in tt)
     ]
 
-ln_of_one : M.fast_ln (Ops.to_bits M.one) ≡ (Ops.lit 0, Ops.lit 0)
-unfolding tests
-ln_of_one = refl
-
 zero_rounds : round_rat binary64 Q.𝟘 ≡ Ops.lit 0
 unfolding round_rat computes
 zero_rounds = refl
 
-rounds_zero : (v : ℝ) → v ≡ rat Q.𝟘 → Rounds binary64 v (Ops.lit 0)
+rounds_zero : (v : ℝ) → v ≤± rat Q.𝟘 → Rounds binary64 v (Ops.lit 0)
 unfolding Rounds
 rounds_zero v is go =
-    go (Q.𝟘, Q.𝟘, lin (of_≡ is) (reify atom) unfold follows in tt,
-      lin (of_≡ is) (reify atom) unfold follows in tt, zero_rounds, zero_rounds)
+    go (Q.𝟘, Q.𝟘, lin is (reify atom) unfold follows in tt,
+      lin is (reify atom) unfold follows in tt, zero_rounds, zero_rounds)
 
 finite_of : (x : Float) → le least x ≡ true → le x most ≡ true → IsFinite x
 finite_of (nan _ _ _) never _ = absurd (false≢true never)
@@ -172,27 +171,125 @@ same_unless_nan (nan _ _ _) z finite same = absurd (subst IsFinite (sym same) fi
 same_unless_nan (inf _) _ _ same = same
 same_unless_nan (fin _ _ _) _ _ same = same
 
-of_positive : (x r : Float) → IsFinite x → Q.◌<◌ Q.𝟘 (val x)
-    → Rounds binary64 (Functions.ln (val x)) r
-    → Nearest64 (elementary.ln x) r
-of_positive (nan _ _ _) _ never _ _ = absurd never
-of_positive (inf _) _ never _ _ = absurd never
-of_positive (fin s zero e) _ _ P _ =
+of_positive : (f : ℚ → ℝ) (x r : Float) → IsFinite x → Q.◌<◌ Q.𝟘 (val x)
+    → Rounds binary64 (f (val x)) r
+    → Nearest64 (elementary.logarithm f x) r
+of_positive _ (nan _ _ _) _ never _ _ = absurd never
+of_positive _ (inf _) _ never _ _ = absurd never
+of_positive _ (fin s zero e) _ _ P _ =
     absurd (P (Rat.lin (val-zero s e) (reify atom) unfold follows in tt))
-of_positive (fin true (suc m) e) _ _ P _ =
+of_positive _ (fin true (suc m) e) _ _ P _ =
     absurd (P (Rat.lin (val-negative (suc m) e & QL.total _ _ (size_pos m e)) (reify atom) unfold follows in tt))
-of_positive (fin false (suc m) e) _ _ _ h = h
+of_positive _ (fin false (suc m) e) _ _ _ h = h
 
-pub decided : (x z h l : Float) (bits word : ℕ)
+-- ---- The estimates of the three logarithms
+pub record Estimate (f : ℚ → ℝ) (make : ℕ → Float × Float) : Type 0 where
+  pub near : (z : Float) → Good z → Q.◌<◌ Q.𝟘 (val z) → least_normal binary64 ≤ℚ val z
+      → 1 // (2 ^ 53) ≤ℚ Q.abs (val z -ℚ Q.𝟙)
+      → IsNormal (bit 65) (f (val z)) (make (Ops.to_bits z))
+  pub at_one : make (Ops.to_bits M.one) ≡ (Ops.lit 0, Ops.lit 0)
+  pub zero : f Q.𝟙 ≤± rat Q.𝟘
+
+ln_near : (z : Float) → Good z → Q.◌<◌ Q.𝟘 (val z) → least_normal binary64 ≤ℚ val z
+    → 1 // (2 ^ 53) ≤ℚ Q.abs (val z -ℚ Q.𝟙)
+    → Sized (bit 66) (Functions.ln (val z)) (M.fast_ln (Ops.to_bits z))
+ln_near z G P normal away = near_cut _ _ _ _ _ (cut z G normal) P away
+
+weaker : (v : ℝ) (y : Float × Float) → Sized (bit 66) v y → IsNormal (bit 65) v y
+weaker v y it =
+    let n = it.normal in
+    let h = Q.abs (val y.0) in
+    record {
+      good = n.good;
+      range = n.range;
+      low = n.low;
+      near = moved n.near _ _ (
+        let H = Ord.abs_nonneg ℚ_algebra (val y.0) in
+        (Rat.lin H (reify atom) unfold follows in tt, Rat.lin H (reify atom) unfold follows in tt));
+    }
+
+nothing_left : (v : ℝ) → v ≡ rat Q.𝟘 → v ≤± rat Q.𝟘
+nothing_left v is =
+    (lin (of_≡ is) (reify atom) unfold follows in tt, lin (of_≡ is) (reify atom) unfold follows in tt)
+
+pub ln_estimate : Estimate Functions.ln M.fast_ln
+unfolding tests
+ln_estimate = record {
+  near = λ z G P normal away. weaker _ _ (ln_near z G P normal away);
+  at_one = refl;
+  zero = nothing_left _ ln-one;
+}
+
+abbrev two_parts : ℚ
+two_parts = 0x171547652b82fe // (2 ^ 52) +ℚ 0x1777d0ffda0d24 // (2 ^ 108)
+
+abbrev ten_parts : ℚ
+ten_parts = 0x1bcb7b1526e50e // (2 ^ 54) +ℚ 0x195355baaafad3 // (2 ^ 109)
+
+near_two : rat two_parts - inv Functions.ln_2 (inr Functions.ln_2-pos) ≤± rat (1 // (2 ^ 100))
+near_two =
+    let near = inv_ln_2_near in
+    (lin near (reify atom) unfold follows in tt, lin near (reify atom) unfold follows in tt)
+
+of_two : Factor (Ops.lit 0x3ff71547652b82fe) (Ops.lit 0x3c7777d0ffda0d24) (inv Functions.ln_2 (inr Functions.ln_2-pos))
+unfolding tests
+of_two =
+    record {
+      good = ((tt, tt), (tt, tt));
+      range = (tt, tt);
+      low = tt;
+      near = subst (λ q. rat {R = ℝ} q - inv Functions.ln_2 (inr Functions.ln_2-pos) ≤± rat (1 // (2 ^ 100)))
+        {x = two_parts} (≤_antisymm _ _ tt tt) near_two;
+    }
+
+near_ten : rat ten_parts - inv Functions.ln_10 (inr Functions.ln_10-pos) ≤± rat (1 // (2 ^ 100))
+near_ten =
+    let near = inv_ln_10_near in
+    (lin near (reify atom) unfold follows in tt, lin near (reify atom) unfold follows in tt)
+
+of_ten : Factor (Ops.lit 0x3fdbcb7b1526e50e) (Ops.lit 0x3c695355baaafad3) (inv Functions.ln_10 (inr Functions.ln_10-pos))
+unfolding tests
+of_ten =
+    record {
+      good = ((tt, tt), (tt, tt));
+      range = (tt, tt);
+      low = tt;
+      near = subst (λ q. rat {R = ℝ} q - inv Functions.ln_10 (inr Functions.ln_10-pos) ≤± rat (1 // (2 ^ 100)))
+        {x = ten_parts} (≤_antisymm _ _ tt tt) near_ten;
+    }
+
+none_left : (i : ℝ) → Functions.ln Q.𝟙 * i ≤± rat Q.𝟘
+none_left i =
+    let is = multiple i (of_≡ ln-one) in
+    (lin is (reify atom) unfold follows in tt, lin is (reify atom) unfold follows in tt)
+
+pub log2_estimate : Estimate Functions.log2 M.fast_log2
+unfolding tests
+log2_estimate = record {
+  near = λ z G P normal away. times_near _ _ _ _ _ _ (ln_near z G P normal away) of_two;
+  at_one = refl;
+  zero = none_left _;
+}
+
+pub log10_estimate : Estimate Functions.log10 M.fast_log10
+unfolding tests
+log10_estimate = record {
+  near = λ z G P normal away. times_near _ _ _ _ _ _ (ln_near z G P normal away) of_ten;
+  at_one = refl;
+  zero = none_left _;
+}
+
+pub decided : (f : ℚ → ℝ) (make : ℕ → Float × Float) (x z h l : Float) (bits word : ℕ)
+    → Estimate f make
     → canonicalize x ≡ z
     → T (fits binary64 z)
     → (le least z ≡ true) × (le z most ≡ true)
     → (bits < 2 ^ 64) × (canonicalize (of_bits binary64 bits) ≡ z)
-    → (h, l) ≡ M.fast_ln bits
+    → (h, l) ≡ make bits
     → eq (Ops.◌+◌ h (Ops.◌*◌ l clear_margin)) h ≡ true
     → canonicalize (of_bits binary64 word) ≡ h
-    → Nearest64 (elementary.ln x) (of_bits binary64 word)
-decided x z h l bits word same fit (above, below) (range, made) value test back =
+    → Nearest64 (elementary.logarithm f x) (of_bits binary64 word)
+decided f make x z h l bits word it same fit (above, below) (range, made) value test back =
     let F = finite_of z above below in
     let G : Good z = (F, fit) in
     let at = same_unless_nan x z F same in
@@ -202,31 +299,31 @@ decided x z h l bits word same fit (above, below) (range, made) value test back 
     let is_bits : bits ≡ Ops.to_bits z =
       sym (to_bits-of_bits binary64 bits range)
       ∙ ap Ops.to_bits (same_unless_nan _ z F made) in
-    let pair : (h, l) ≡ M.fast_ln (Ops.to_bits z) = value ∙ ap M.fast_ln is_bits in
+    let pair : (h, l) ≡ make (Ops.to_bits z) = value ∙ ap make is_bits in
     let (H, R) = answer z G P normal h l pair test in
-    subst (λ y. Nearest64 (elementary.ln y) (of_bits binary64 word)) (sym at)
-      (of_positive z _ F P
-        (subst (Rounds binary64 (Functions.ln (val z))) (sym (same_unless_nan _ h H back)) R))
+    subst (λ y. Nearest64 (elementary.logarithm f y) (of_bits binary64 word)) (sym at)
+      (of_positive f z _ F P
+        (subst (Rounds binary64 (f (val z))) (sym (same_unless_nan _ h H back)) R))
   where
     answer : (z : Float) → Good z → Q.◌<◌ Q.𝟘 (val z) → least_normal binary64 ≤ℚ val z
-        → (h l : Float) → (h, l) ≡ M.fast_ln (Ops.to_bits z)
+        → (h l : Float) → (h, l) ≡ make (Ops.to_bits z)
         → eq (Ops.◌+◌ h (Ops.◌*◌ l clear_margin)) h ≡ true
-        → IsFinite h × Rounds binary64 (Functions.ln (val z)) h
+        → IsFinite h × Rounds binary64 (f (val z)) h
     answer z G P normal h l pair test = elim (one_or_away z G) [
       | inl e ↦
           let one = same_val binary64 z M.one G.1 closed.1.0.1 P (e ∙ sym closed.1.1) in
           let zero_is : h ≡ Ops.lit 0 =
-            ap (λ y. y.0) (pair ∙ ap (λ y. M.fast_ln (Ops.to_bits y)) one ∙ ln_of_one) in
-          subst (λ y. IsFinite y × Rounds binary64 (Functions.ln (val z)) y) (sym zero_is)
-            (tt, rounds_zero _ (ap Functions.ln e ∙ ln-one))
+            ap (λ y. y.0) (pair ∙ ap (λ y. make (Ops.to_bits y)) one ∙ it.at_one) in
+          subst (λ y. IsFinite y × Rounds binary64 (f (val z)) y) (sym zero_is)
+            (tt, rounds_zero _ (subst (λ q. f q ≤± rat Q.𝟘) (sym e) it.zero))
       | inr away ↦
-          let it = near_cut _ _ _ _ _ (cut z G normal) P away in
-          let own : IsNormal (bit 65) (Functions.ln (val z)) (h, l) =
-            subst (IsNormal (bit 65) (Functions.ln (val z))) (sym pair) it in
+          let own : IsNormal (bit 65) (f (val z)) (h, l) =
+            subst (IsNormal (bit 65) (f (val z))) (sym pair) (it.near z G P normal away) in
           (own.good.0.0, clear_plainly _ (h, l) own test)
     ]
 
-pub of_nan : (x r : Float) → is_nan x ≡ true → is_nan r ≡ true → Nearest64 (elementary.ln x) r
-of_nan (nan _ _ _) _ _ h = h
-of_nan (inf _) _ never _ = absurd (false≢true never)
-of_nan (fin _ _ _) _ never _ = absurd (false≢true never)
+pub of_nan : (f : ℚ → ℝ) (x r : Float) → is_nan x ≡ true → is_nan r ≡ true
+    → Nearest64 (elementary.logarithm f x) r
+of_nan _ (nan _ _ _) _ _ h = h
+of_nan _ (inf _) _ never _ = absurd (false≢true never)
+of_nan _ (fin _ _ _) _ never _ = absurd (false≢true never)

@@ -4,18 +4,23 @@ mod Table
 mod Reduce
 mod Cube
 mod Wide
+mod Times
 mod Top
 mod Lookup
 from Rattle.fmath_log.crate.proofs.Lookup use in_table, masked_part, masked_word
-from Rattle.fmath_log.crate.proofs.Top use decided, of_nan
+from Rattle.fmath_log.crate.proofs.Top use decided, ln_estimate, log10_estimate, log2_estimate, of_nan
+use Rattle.core.specs.Numbers.Elementary.Functions as Functions
 use Rattle.fmath_log.specs.Model as M
 from Rattle.fmath_log.specs.Tables use ln_parts
 from Prim.Native.Nat use ◌%◌, ◌+◌, ◌/◌, ◌^◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.fmath_log.crate.needs use
-    fast_ln-returns-goal, ln-returns-goal, ln-returns-then-h-h-goal, ln_rare-returns-goal,
-    ln_rare-returns-then-is_nan-goal
-from Rattle.core.specs.Numbers.Elementary use Nearest64, ln
+    fast_ln-returns-goal, ln-returns-goal, ln-returns-then-h-h-goal,
+    ln_rare-returns-goal, ln_rare-returns-then-is_nan-goal, log2-returns-goal,
+    log2-returns-then-h-h-goal, log2_rare-returns-goal, log2_rare-returns-then-is_nan-goal,
+    log10-returns-goal, log10-returns-then-h-h-goal, log10_rare-returns-goal,
+    log10_rare-returns-then-is_nan-goal
+from Rattle.core.specs.Numbers.Elementary use Nearest64, ln, log10, log2
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
 pub fast_ln-returns {𝓁} : fast_ln-returns-goal {𝓁}
@@ -40,8 +45,8 @@ fast_ln-returns known =
 pub ln-returns-then-h-h {𝓁} : ln-returns-then-h-h-goal {𝓁}
 ln-returns-then-h-h known =
     subst (Nearest64 (ln known.args.x)) (sym known.from_bits.ensures.value)
-      (decided known.args.x known.new-z.result known.fast_ln-h.result.0 known.fast_ln-h.result.1 known.to_bits.result
-        known.to_bits-then-h-h.result (sym known.new-z.ensures.value) known.new-z.range.0
+      (decided _ _ known.args.x known.new-z.result known.fast_ln-h.result.0 known.fast_ln-h.result.1 known.to_bits.result
+        known.to_bits-then-h-h.result ln_estimate (sym known.new-z.ensures.value) known.new-z.range.0
         (known.if-LEAST-z.is, known.if-z-MOST.is) (known.to_bits.range, known.to_bits.ensures.value)
         known.fast_ln-h.ensures.value known.if-h-h.is known.to_bits-then-h-h.ensures.value)
 
@@ -52,4 +57,38 @@ pub ln_rare-returns {𝓁} : ln_rare-returns-goal {𝓁}
 ln_rare-returns known = known.ln_nearest.ensures.value
 
 pub ln_rare-returns-then-is_nan {𝓁} : ln_rare-returns-then-is_nan-goal {𝓁}
-ln_rare-returns-then-is_nan known = of_nan known.args.x _ grind_qf refl
+ln_rare-returns-then-is_nan known = of_nan Functions.ln known.args.x _ grind_qf refl
+
+pub log2-returns-then-h-h {𝓁} : log2-returns-then-h-h-goal {𝓁}
+log2-returns-then-h-h known =
+    subst (Nearest64 (log2 known.args.x)) (sym known.from_bits.ensures.value)
+      (decided _ _ known.args.x known.new-z.result known.times-h.result.0 known.times-h.result.1 known.to_bits.result
+        known.to_bits-then-h-h.result log2_estimate (sym known.new-z.ensures.value) known.new-z.range.0
+        (known.if-LEAST-z.is, known.if-z-MOST.is) (known.to_bits.range, known.to_bits.ensures.value)
+        (rw (known.times-h.ensures.value, known.fast_ln-h.ensures.value) refl) known.if-h-h.is known.to_bits-then-h-h.ensures.value)
+
+pub log2-returns {𝓁} : log2-returns-goal {𝓁}
+log2-returns known = known.log2_rare.ensures.value
+
+pub log2_rare-returns {𝓁} : log2_rare-returns-goal {𝓁}
+log2_rare-returns known = known.log2_nearest.ensures.value
+
+pub log2_rare-returns-then-is_nan {𝓁} : log2_rare-returns-then-is_nan-goal {𝓁}
+log2_rare-returns-then-is_nan known = of_nan Functions.log2 known.args.x _ grind_qf refl
+
+pub log10-returns-then-h-h {𝓁} : log10-returns-then-h-h-goal {𝓁}
+log10-returns-then-h-h known =
+    subst (Nearest64 (log10 known.args.x)) (sym known.from_bits.ensures.value)
+      (decided _ _ known.args.x known.new-z.result known.times-h.result.0 known.times-h.result.1 known.to_bits.result
+        known.to_bits-then-h-h.result log10_estimate (sym known.new-z.ensures.value) known.new-z.range.0
+        (known.if-LEAST-z.is, known.if-z-MOST.is) (known.to_bits.range, known.to_bits.ensures.value)
+        (rw (known.times-h.ensures.value, known.fast_ln-h.ensures.value) refl) known.if-h-h.is known.to_bits-then-h-h.ensures.value)
+
+pub log10-returns {𝓁} : log10-returns-goal {𝓁}
+log10-returns known = known.log10_rare.ensures.value
+
+pub log10_rare-returns {𝓁} : log10_rare-returns-goal {𝓁}
+log10_rare-returns known = known.log10_nearest.ensures.value
+
+pub log10_rare-returns-then-is_nan {𝓁} : log10_rare-returns-then-is_nan-goal {𝓁}
+log10_rare-returns-then-is_nan known = of_nan Functions.log10 known.args.x _ grind_qf refl

@@ -57,6 +57,11 @@ sized_by q n p = Ord.abs-≤ ℚ_algebra q n p.0 p.1
 own_size : (q : ℚ) → (q ≤ℚ Q.abs q) × (Q.neg q ≤ℚ Q.abs q)
 own_size q = sides q _ (Ord.≤_refl ℚ_algebra _)
 
+-- A pair near v whose high part is neither tiny nor huge.
+pub record Sized (e : ℚ) (v : ℝ) (y : Float × Float) : Type 0 where
+  pub normal : IsNormal e v y
+  pub size : (1 // (2 ^ 60) ≤ℚ Q.abs (val y.0)) × (Q.abs (val y.0) ≤ℚ nat 1000)
+
 -- a ^ 2 / 2 has at most 53 bits.
 record Half (a : Float) : Type 0 where
   good : Good (Ops.◌*◌ (Ops.◌*◌ a a) M.half_of_one)
@@ -186,7 +191,7 @@ pub evaluated : (x : ℚ) (w t a b : Float) (s g : ℚ)
       × (Q.abs (val b *ℚ (val a +ℚ z)) ≤ℚ 9 // 10 *ℚ s)
     → Functions.ln x - (rat (val w +ℚ val t) + Functions.ln (Q.𝟙 +ℚ z))
       ≤± rat (1 // (2 ^ 75)) * rat g
-    → IsNormal (bit 65) (Functions.ln x) (M.joined w t a b)
+    → Sized (bit 66) (Functions.ln x) (M.joined w t a b)
 evaluated x w t a b s g it (size, least, little) (small, big₀, reach₀, cross₀) is₀ =
     let (W, S, A, B) = it.good in
     let r = Ops.◌+◌ a b in
@@ -491,14 +496,20 @@ evaluated x w t a b s g it (size, least, little) (small, big₀, reach₀, cross
     let tail = r₀ & r₁ & y_is & z_is & q_top & q_least & least in
     let end =
       close & L_top & of_≡ (ap (rat {R = ℝ}) sum) & Real.rat_mono _ _ q_top
-      & of_≡ (Real.rat-mul (101 // 100) (Q.abs h)) & of_≡ (Real.rat-mul (bit 65) (Q.abs h)) in
-    record {
+      & of_≡ (Real.rat-mul (101 // 100) (Q.abs h)) & of_≡ (Real.rat-mul (bit 66) (Q.abs h)) in
+    let small_enough : 1 // (2 ^ 60) ≤ℚ Q.abs h =
+      Rat.lin (q_top & q_least & least) (reify atom) unfold follows in tt in
+    let normal : IsNormal (bit 66) L result = record {
       good = (Y, Z);
-      range = (Rat.lin (q_top & q_least & least) (reify atom) unfold follows in tt,
+      range = (Rat.lin small_enough (reify atom) unfold follows in tt,
           Rat.lin (h_top & facts.4) (reify atom) unfold follows in tt);
       low = (Rat.lin tail (reify atom) unfold follows in tt,
           Rat.lin tail (reify atom) unfold follows in tt);
       near = record {
         is = (lin end (reify atom) unfold follows in tt, lin end (reify atom) unfold follows in tt);
       };
+    } in
+    record {
+      normal = normal;
+      size = (small_enough, Rat.lin h_top (reify atom) unfold follows in tt);
     }

@@ -149,6 +149,9 @@ above 0. A copy in Rattle is proved, with `ln` (`proofs/fmath_log`). The text ab
   rest of it is below `2^-31`.
 - **Next to 1** more logarithms are near a tie. For `x = 1 + d` with `d` below `2^-46`, 6 in 100 are
   within `2^-64` of one, because `d` has few bits. These calls take the rare path.
+- **`log2` and `log10`** multiply the pair of `fast_ln` by `1/ln(2)` or `1/ln(10)` in two parts. The pair
+  is in fact within `2^-66`, and the product adds less than `2^-98`, so the same test holds. Both are proved
+  in the same crate. An exact result, such as `log2(8)`, passes the test.
 
 ### 4.2a `exp_m1`, `ln_1p`, `log`, `asinh`, `acosh`, `atanh` (12-22, PF5073)
 

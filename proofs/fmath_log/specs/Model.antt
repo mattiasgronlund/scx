@@ -1,7 +1,7 @@
 -- What the code computes, operation by operation.
 use Prim.Native.Nat as N
 from Prim.Native.Nat use ℕ, ◌^◌
-from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, neg, ◌*◌, ◌+◌, ◌-◌
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, ◌*◌, ◌+◌, ◌-◌
 pub from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
 from Rattle.core.specs.Numbers.Elementary.Models.QuarterTurns use at_or
 from Rattle.fmath_log.specs.Tables use ln_parts
@@ -88,3 +88,17 @@ fast_ln bits =
     let m = number bits in
     let it = row (part bits) in
     joined (whole k it.1) (small k it.2) (leading m it.0) (trailing m it.0)
+
+abbrev pub two_prod_err : (a b p : Float) → Float
+two_prod_err a b p = mul_add a b (neg p)
+
+-- (h + l) (high + low)
+abbrev pub times : (h l high low : Float) → Float × Float
+times h l high low =
+    let p = h * high in fast_two_sum p (two_prod_err h high p + (h * low + l * high))
+
+abbrev pub fast_log2 : ℕ → Float × Float
+fast_log2 bits = let y = fast_ln bits in times y.0 y.1 (lit 0x3ff71547652b82fe) (lit 0x3c7777d0ffda0d24)
+
+abbrev pub fast_log10 : ℕ → Float × Float
+fast_log10 bits = let y = fast_ln bits in times y.0 y.1 (lit 0x3fdbcb7b1526e50e) (lit 0x3c695355baaafad3)

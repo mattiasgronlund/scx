@@ -18,7 +18,7 @@ use super::ln_table::LN_PARTS;
 use super::tables::{
     INV_LN2, INV_LN10, LN_FOLD, LN_TAB, LN2_HI42, LN2_LO42, LOG10_2_HI42, LOG10_2_LO42,
 };
-use crate::eft::{fast_two_sum, two_prod, two_sum};
+use crate::eft::{fast_two_sum, two_prod, two_prod_err, two_sum};
 
 /// `ln(x) = e ln(2) + lm` for a finite positive `x`, as `(e, lm)` with `lm` a
 /// double-double and `|lm| < 0.35`. Its error is below `2^-73.5` absolute plus `2^-100`
@@ -225,8 +225,60 @@ const LN_ABS: f64 = 1.4973568522298576e-22; // 2^-72.5
 const LOG2_ABS: f64 = 2.2e-22; // 2^-71.94
 const LOG10_ABS: f64 = 6.6e-23; // 2^-73.68
 
-/// `log2(x)`.
+const INV_LN2_HIGH: f64 = f64::from_bits(0x3ff7_1547_652b_82fe);
+const INV_LN2_LOW: f64 = f64::from_bits(0x3c77_77d0_ffda_0d24);
+const INV_LN10_HIGH: f64 = f64::from_bits(0x3fdb_cb7b_1526_e50e);
+const INV_LN10_LOW: f64 = f64::from_bits(0x3c69_5355_baaa_fad3);
+
+/// The product of `h + l` and `high + low` as a pair, within `2^-98` of it relative for a
+/// result of [`fast_ln`] and either of the two constants.
+#[inline]
+fn times(h: f64, l: f64, high: f64, low: f64) -> (f64, f64) {
+    let p = h * high;
+    let e = two_prod_err(h, high, p);
+    fast_two_sum(p, e + (h * low + l * high))
+}
+
+/// The logarithm to base 2, correctly rounded: that of [`fast_ln`] over `ln(2)` when its
+/// rounding test passes, else [`log2_rare`].
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
 pub(super) fn log2(x: f64) -> f64 {
+    if f64::MIN_POSITIVE <= x && x <= f64::MAX {
+        let (h, l) = fast_ln(x.to_bits());
+        let (h, l) = times(h, l, INV_LN2_HIGH, INV_LN2_LOW);
+        if h + l * CLEAR == h {
+            return h;
+        }
+    }
+    log2_rare(x)
+}
+
+/// The logarithm to base 10, as [`log2`].
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
+pub(super) fn log10(x: f64) -> f64 {
+    if f64::MIN_POSITIVE <= x && x <= f64::MAX {
+        let (h, l) = fast_ln(x.to_bits());
+        let (h, l) = times(h, l, INV_LN10_HIGH, INV_LN10_LOW);
+        if h + l * CLEAR == h {
+            return h;
+        }
+    }
+    log10_rare(x)
+}
+
+/// [`log2`] where its rounding test fails, and for the arguments that are not normal or not
+/// above 0.
+#[cold]
+#[inline(never)]
+fn log2_rare(x: f64) -> f64 {
     if let Some(v) = special(x) {
         return v;
     }
@@ -236,8 +288,11 @@ pub(super) fn log2(x: f64) -> f64 {
     round_log(s, se + l, e, LOG2_ABS, || accurate::log2(x))
 }
 
-/// `log10(x)`.
-pub(super) fn log10(x: f64) -> f64 {
+/// [`log10`] where its rounding test fails, and for the arguments that are not normal or not
+/// above 0.
+#[cold]
+#[inline(never)]
+fn log10_rare(x: f64) -> f64 {
     if let Some(v) = special(x) {
         return v;
     }
@@ -312,11 +367,15 @@ mod tests {
     use super::*;
     use crate::hash::Rng;
 
-    /// `ln` against the path that it had alone before, bit for bit.
+    /// `ln`, `log2` and `log10` against the paths that they had alone before, bit for bit.
     fn run(n: u64) {
+        let same = |got: f64, want: f64, name: &str, x: f64| {
+            assert_eq!(got.to_bits(), want.to_bits(), "{name}({x:e})");
+        };
         let check = |x: f64| {
-            let (got, want) = (ln(x), ln_rare(x));
-            assert_eq!(got.to_bits(), want.to_bits(), "ln({x:e})");
+            same(ln(x), ln_rare(x), "ln", x);
+            same(log2(x), log2_rare(x), "log2", x);
+            same(log10(x), log10_rare(x), "log10", x);
         };
         let mut failed = 0;
         let mut r = Rng::new(0x2195_01e5);
@@ -341,7 +400,20 @@ mod tests {
         (0..=200).for_each(|i| check(ulps(f64::MAX, -i)));
         (-200..=200).for_each(|i| check(ulps(f64::MIN_POSITIVE, i)));
         (-200..=200).for_each(|i| check(ulps(1.0, i)));
-        hard_cases("log").into_iter().for_each(check);
+        for name in ["log", "log2", "log10"] {
+            hard_cases(name).into_iter().for_each(check);
+        }
+        // The exact results.
+        for k in -1022..=1023 {
+            assert_eq!(log2(dd::pow2(k)), f64::from(k));
+        }
+        let mut power = 1.0;
+        for k in 0..=22 {
+            assert_eq!(log10(power), f64::from(k));
+            power *= 10.0;
+        }
+        assert_eq!((INV_LN2_HIGH, INV_LN2_LOW), INV_LN2);
+        assert_eq!((INV_LN10_HIGH, INV_LN10_LOW), INV_LN10);
         for x in [0.0, -0.0, -1.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
             check(x);
         }

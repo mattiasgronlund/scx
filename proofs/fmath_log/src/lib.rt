@@ -1,4 +1,4 @@
-//! `ln` of solidcorex's `fmath`, with a proof that it is correctly rounded.
+//! `ln`, `log2` and `log10` of solidcorex's `fmath`, with a proof that they are correctly rounded.
 //!
 //! The functions follow `fmath/log` of the Rust crate line by line. `Real` is an `f64`
 //! whose operations need no proof that they give no NaN.
@@ -22,6 +22,10 @@ const LN2_LO42: Real = MaybeNan::new(f64::from_bits(0x3d2e_f357_93c7_6730));
 const CLEAR: Real = MaybeNan::new(f64::from_bits(0x3ff0_0204_0000_0000));
 const LEAST: Real = MaybeNan::new(f64::from_bits(0x0010_0000_0000_0000));
 const MOST: Real = MaybeNan::new(f64::from_bits(0x7fef_ffff_ffff_ffff));
+const INV_LN2_HIGH: Real = MaybeNan::new(f64::from_bits(0x3ff7_1547_652b_82fe));
+const INV_LN2_LOW: Real = MaybeNan::new(f64::from_bits(0x3c77_77d0_ffda_0d24));
+const INV_LN10_HIGH: Real = MaybeNan::new(f64::from_bits(0x3fdb_cb7b_1526_e50e));
+const INV_LN10_LOW: Real = MaybeNan::new(f64::from_bits(0x3c69_5355_baaa_fad3));
 const ONE: Real = 1.0;
 const HALF: Real = 0.5;
 const QUARTER: Real = 0.25;
@@ -112,4 +116,88 @@ fn ln_rare(x: f64) -> f64
         return f64::NAN;
     }
     x.ln_nearest()
+}
+
+/// `a * b - p` for `p = fl(a * b)`.
+#[total]
+#[inline]
+fn two_prod_err(a: Real, b: Real, p: Real) -> Real
+    ensures { result ≡ specs.model.two_prod_err a b p }
+{
+    a.mul_add(b, -p)
+}
+
+/// The product of `h + l` and `high + low` as a pair.
+#[total]
+#[inline]
+fn times(h: Real, l: Real, high: Real, low: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.times h l high low }
+{
+    let p = h * high;
+    let e = two_prod_err(h, high, p);
+    fast_two_sum(p, e + (h * low + l * high))
+}
+
+/// The logarithm to base 2, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn log2(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.log2 x) result }
+{
+    let z = Real::new(x);
+    if LEAST <= z && z <= MOST {
+        let (h, l) = fast_ln(z.to_bits());
+        let (h, l) = times(h, l, INV_LN2_HIGH, INV_LN2_LOW);
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.to_bits());
+        }
+    }
+    log2_rare(x)
+}
+
+/// [`log2`] where its rounding test fails, and for the arguments that are not normal or not above 0.
+#[total]
+#[inline(never)]
+fn log2_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.log2 x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x < 0.0 {
+        return f64::NAN;
+    }
+    x.log2_nearest()
+}
+
+/// The logarithm to base 10, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn log10(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.log10 x) result }
+{
+    let z = Real::new(x);
+    if LEAST <= z && z <= MOST {
+        let (h, l) = fast_ln(z.to_bits());
+        let (h, l) = times(h, l, INV_LN10_HIGH, INV_LN10_LOW);
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.to_bits());
+        }
+    }
+    log10_rare(x)
+}
+
+/// [`log10`] where its rounding test fails, and for the arguments that are not normal or not above 0.
+#[total]
+#[inline(never)]
+fn log10_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.log10 x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x < 0.0 {
+        return f64::NAN;
+    }
+    x.log10_nearest()
 }

@@ -11,7 +11,7 @@ value, ties to even. It ends, and it has no panic and no overflow.
 | `exp` | `fmath_exp/` | the fast path; the rare path calls Rattle's own proved `exp_nearest` |
 | `exp2` | `fmath_exp/` | the fast path, with that of `exp`; the rare path calls Rattle's own proved `exp2_nearest` |
 | `cbrt`, `hypot` | `fmath_root/` | all of both, with the exact searches of `fmath/exact_root.rs` |
-| `ln` | `fmath_log/` | the fast path; the rare path calls Rattle's own proved `ln_nearest` |
+| `ln`, `log2`, `log10` | `fmath_log/` | the fast paths; the rare paths call Rattle's own proved `ln_nearest` and so on |
 
 | Path | What |
 |---|---|
@@ -49,7 +49,7 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
   rules have no proof, so review a change to them with care.
 - **The rare path of `exp` in Rust:** `fast_exp_edge`, `round_near_sub`, `round_near_wide` and
   `exact_exp.rs`.
-- **The rare paths of `exp2` and `ln` in Rust.** `compare.py` prints their parts.
+- **The rare paths of `exp2` and of the logarithms in Rust.** `compare.py` prints their parts.
 - **`two_prod_err` without an FMA**, which wasm32 uses.
 - **The other functions of `fmath`.**
 

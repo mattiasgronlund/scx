@@ -160,10 +160,15 @@ LOG = Unit(
         ("lib", "fast_two_sum"): "eft",
         ("lib", "fast_ln"): "log",
         ("lib", "ln"): "log",
+        ("lib", "two_prod_err"): "eft",
+        ("lib", "times"): "log",
+        ("lib", "log2"): "log",
+        ("lib", "log10"): "log",
     },
     imports={
         "log": {
             "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
             "at": "super::dd",
             "LN_PARTS": "super::ln_table",
             "LN2_HI42": "super::tables",
@@ -172,12 +177,19 @@ LOG = Unit(
     },
     fixed={
         ("dd", "at"): AT_TEXT,
+        ("eft", "fma"): FMA_TEXT,
         ("mod", "ln"): "fn ln(x: f64) -> f64 { log::ln(x) }",
+        ("mod", "log2"): "fn log2(x: f64) -> f64 { log::log2(x) }",
+        ("mod", "log10"): "fn log10(x: f64) -> f64 { log::log10(x) }",
         ("lib", "row"): "fn row(number: u64, high: u64, low: u64) -> (Real, Real, Real)"
         " { ( MaybeNan::new(f64::from_bits(number)), MaybeNan::new(f64::from_bits(high)),"
         " MaybeNan::new(f64::from_bits(low)), ) }",
         ("lib", "ln_rare"): "fn ln_rare(x: f64) -> f64"
         " { if x.is_nan() { return f64::NAN; } if x < 0.0 { return f64::NAN; } x.ln_nearest() }",
+        ("lib", "log2_rare"): "fn log2_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } if x < 0.0 { return f64::NAN; } x.log2_nearest() }",
+        ("lib", "log10_rare"): "fn log10_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } if x < 0.0 { return f64::NAN; } x.log10_nearest() }",
     },
     heads={
         "lib": "mod tables; use core::num::MaybeNan; use tables::LN_PARTS; type Real = MaybeNan<f64>;",
@@ -186,8 +198,8 @@ LOG = Unit(
     tables=("LN_PARTS",),
     table_files=("ln_table", "rt_tables"),
     not_proved=(
-        "of `ln`, the Rust `ln_rare`: `split`, `round_log` and `accurate.rs` (Rattle's copy calls its"
-        " own proved `ln_nearest`)",
+        "of `ln`, `log2` and `log10`, the Rust `ln_rare`, `log2_rare` and `log10_rare`: `split`,"
+        " `round_log` and `accurate.rs` (Rattle's copies call its own proved `ln_nearest` and so on)",
     ),
 )
 
