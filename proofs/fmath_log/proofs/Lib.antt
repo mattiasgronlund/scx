@@ -6,8 +6,7 @@ mod Cube
 mod Wide
 mod Times
 mod Top
-mod Lookup
-from Rattle.fmath_log.crate.proofs.Lookup use in_table, masked_part, masked_word
+from Rattle.fmath_shared.specs.Lookup use in_table, masked_part, masked_word
 from Rattle.fmath_log.crate.proofs.Top use decided, ln_estimate, log10_estimate, log2_estimate, of_nan
 use Rattle.core.specs.Numbers.Elementary.Functions as Functions
 use Rattle.fmath_log.specs.Model as M

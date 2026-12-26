@@ -203,4 +203,58 @@ LOG = Unit(
     ),
 )
 
-UNITS = (EXP, ROOTS, LOG)
+ANGLE = Unit(
+    name="angle",
+    rust={
+        "angle": f"{FMATH}/angle.rs",
+        "atan_table": f"{FMATH}/atan_table.rs",
+        "dd": f"{FMATH}/dd.rs",
+        "mod": f"{FMATH}/mod.rs",
+        "eft": EFT,
+    },
+    rattle={"lib": "proofs/fmath_angle/src/lib.rt", "rt_tables": "proofs/fmath_angle/src/tables.rt"},
+    functions={
+        ("lib", "fast_two_sum"): "eft",
+        ("lib", "two_prod_err"): "eft",
+        ("lib", "turned"): "angle",
+        ("lib", "ratio"): "angle",
+        ("lib", "beyond"): "angle",
+        ("lib", "atan"): "angle",
+        ("lib", "atan2"): "angle",
+    },
+    imports={
+        "angle": {
+            "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
+            "at": "super::dd",
+            "ATAN_PARTS": "super::atan_table",
+            "atan_rare": "super::inverse",
+            "atan2_rare": "super::inverse",
+        }
+    },
+    fixed={
+        ("dd", "at"): AT_TEXT,
+        ("eft", "fma"): FMA_TEXT,
+        ("mod", "atan"): "fn atan(x: f64) -> f64 { angle::atan(x) }",
+        ("mod", "atan2"): "fn atan2(y: f64, x: f64) -> f64 { angle::atan2(y, x) }",
+        ("lib", "row"): "fn row(ah: u64, al: u64, gh: u64, gl: u64) -> (Real, Real, Real, Real)"
+        " { ( MaybeNan::new(f64::from_bits(ah)), MaybeNan::new(f64::from_bits(al)),"
+        " MaybeNan::new(f64::from_bits(gh)), MaybeNan::new(f64::from_bits(gl)), ) }",
+        ("lib", "atan_rare"): "fn atan_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.atan_nearest() }",
+        ("lib", "atan2_rare"): "fn atan2_rare(y: f64, x: f64) -> f64"
+        " { if x.is_nan() || y.is_nan() { return f64::NAN; } y.atan2_nearest(x) }",
+    },
+    heads={
+        "lib": "mod tables; use core::num::MaybeNan; use tables::ATAN_PARTS; type Real = MaybeNan<f64>;",
+        "rt_tables": "",
+    },
+    tables=("ATAN_PARTS",),
+    table_files=("atan_table", "rt_tables"),
+    not_proved=(
+        "of `atan` and `atan2`, the Rust `atan_rare` and `atan2_rare` in `inverse.rs`, with `accurate.rs`"
+        " (Rattle's copies call its own proved `atan_nearest` and `atan2_nearest`)",
+    ),
+)
+
+UNITS = (EXP, ROOTS, LOG, ANGLE)

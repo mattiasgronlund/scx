@@ -14,7 +14,7 @@ def table(text, name):
         r"const %s: \[(\(f64, f64\)|\[u64; \d+\]); (\d+)\] = \[(.*?)\n\];" % name, text, re.S
     ).groups()
     width = 2 if head.startswith("(") else int(head[6:-1])
-    bits = re.findall(r"0x([0-9a-f]{16})", body)
+    bits = re.findall(r"0x([0-9a-f]{16})", body.replace("_", ""))
     rows = [bits[i : i + width] for i in range(0, len(bits), width)]
     assert len(rows) == int(count) and len(rows[-1]) == width, name
     return rows
@@ -51,4 +51,10 @@ write(
     "fmath_log",
     "The bits of `c` near `1/m` for each part, and of `-ln(c)` as a high and a low part.",
     ("LN_PARTS",),
+)
+write(
+    "atan_table.rs",
+    "fmath_angle",
+    "The bits of `atan(i/64)` and of `1/(1 + (i/64)^2)`, each as a high and a low part.",
+    ("ATAN_PARTS",),
 )

@@ -4,6 +4,7 @@ rattle_binary(
     name = "print",
     fallback = False,
     deps = [
+        "//fmath_angle",
         "//fmath_exp",
         "//fmath_log",
         "//fmath_root",

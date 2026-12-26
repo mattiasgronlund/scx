@@ -113,8 +113,11 @@ const RATIO_TINY: f64 = 8.673_617_379_884_035e-19; // 2^-60
 /// Above this, `atan x` rounds to `pi/2`.
 const BIG: f64 = 1_152_921_504_606_846_976.0; // 2^60
 
-/// `atan(x)`.
-pub(super) fn atan(x: f64) -> f64 {
+/// `atan(x)` where the rounding test of `angle::atan` fails, and for the arguments that it
+/// does not take.
+#[cold]
+#[inline(never)]
+pub(super) fn atan_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
@@ -150,8 +153,11 @@ fn atan_slow(a: f64) -> f64 {
     dd::round_or(h, l, PRECISE_ERR, || accurate::atan(a))
 }
 
-/// `atan2(y, x)`, with C99's special values.
-pub(super) fn atan2(y: f64, x: f64) -> f64 {
+/// `atan2(y, x)`, with C99's special values, where the rounding test of `angle::atan2` fails,
+/// and for the arguments that it does not take.
+#[cold]
+#[inline(never)]
+pub(super) fn atan2_rare(y: f64, x: f64) -> f64 {
     if x.is_nan() || y.is_nan() {
         return f64::NAN;
     }

@@ -1,0 +1,92 @@
+-- What the code computes, operation by operation.
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌^◌
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, to_bits, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+pub from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
+from Rattle.core.specs.Numbers.Elementary.Models.QuarterTurns use at_or
+from Rattle.fmath_angle.specs.Tables use atan_parts
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Value use val
+from RattleIeee.Float use Float
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use nat, ◌//◌
+from std.List use []
+
+abbrev pub fast_two_sum : (a b : Float) → Float × Float
+fast_two_sum a b = let s = a + b in (s, b - (s - a))
+
+abbrev pub two_prod_err : (a b p : Float) → Float
+two_prod_err a b p = mul_add a b (neg p)
+
+abbrev pub clear : Float
+clear = lit 0x3ff0204000000000
+
+abbrev pub one : Float
+one = lit 0x3ff0000000000000
+
+abbrev pub shift : Float
+shift = lit 0x42d8000000000000
+
+-- What `turned` takes: numbers whose ratio is at most 1 and not tiny.
+abbrev pub Fits : (n d : Float) → Type 0
+Fits n d =
+    (Good n × Good d)
+    × Q.◌≤◌ (1 // (2 ^ 500)) (val n)
+    × Q.◌≤◌ (val n) (val d)
+    × Q.◌≤◌ (val d) (nat (2 ^ 500))
+    × Q.◌≤◌ (Q.◌*◌ (1 // (2 ^ 61)) (val d)) (val n)
+
+abbrev pub ratio : (n d : Float) → Float × Float
+ratio n d =
+    let inverse = one / d in
+    let q = n * inverse in
+    let p = q * d in (q, (n - p - two_prod_err q d p) * inverse)
+
+abbrev pub part : Float → ℕ
+part q = N.◌%◌ (to_bits (q + shift)) 128
+
+abbrev pub mark : Float → Float
+mark q = q + shift - shift
+
+abbrev pub entry : (j k : ℕ) → Float
+entry j k = from_bits (at_or (at_or atan_parts j []) k 0)
+
+-- y s / (1 + s)
+abbrev pub bend : (c y : Float) → Float
+bend c y =
+    let s = c * y in
+    let s2 = s * s in y * s * ((one - s) * ((one + s2) * (one + s2 * s2)))
+
+abbrev pub cube : Float → Float
+cube u =
+    let v = u * u in
+    u * v
+    * (lit 0x3fd5555555555555
+      - v * (lit 0x3fc999999999999a - v * (lit 0x3fc2492492492492 - v * lit 0x3fbc71c71c71c71c)))
+
+abbrev pub beyond : (c y yl : Float) → Float
+beyond c y yl =
+    yl * (one - lit 0x4000000000000000 * (c * y)) - bend c y - cube (y - bend c y)
+
+abbrev pub trailing : (off rest gh gl : Float) → Float
+trailing off rest gh gl = two_prod_err off gh (off * gh) + (off * gl + rest * gh)
+
+abbrev pub joined : (ah y small high low sign : Float) → Float × Float
+joined ah y small high low sign =
+    let first = fast_two_sum high (sign * ah) in
+    let second = fast_two_sum first.0 (sign * y) in
+    fast_two_sum second.0 (first.1 + second.1 + (low + sign * small))
+
+-- The arctangent of n / d, in three parts.
+abbrev pub parts : (n d : Float) → Float × (Float × Float)
+parts n d =
+    let it = ratio n d in
+    let c = mark it.0 in
+    let j = part it.0 in
+    let off = it.0 - c in
+    let y = off * entry j 2 in
+    (entry j 0, (y, entry j 1 + beyond c y (trailing off it.1 (entry j 2) (entry j 3))))
+
+abbrev pub turned : (n d high low sign : Float) → Float × Float
+turned n d high low sign =
+    let p = parts n d in joined p.0 p.1.0 p.1.1 high low sign

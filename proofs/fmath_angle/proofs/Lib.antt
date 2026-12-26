@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod Table
+mod Ratio
+mod Reduce
+mod Tail
+mod Angles
+mod Slope
+mod Low
+mod Beyond
+mod Turned
+mod Joined
+mod Near
+mod Quadrants
+mod Points
+pub mod Goals
+pub from Rattle.fmath_angle.crate.proofs.Goals use
+    atan-returns-then-h-h, atan-turned-h-else-a-ONE-requires, atan-turned-h-requires,
+    atan2-returns-then-h-h, atan2-turned-h-requires, turned-in_bounds-value, turned-returns
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

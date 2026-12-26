@@ -1,0 +1,177 @@
+-- The goals of `turned`, `atan`, `atan2` and their slow paths.
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.fmath_angle.crate.needs {𝓁} as needs
+use Prim.Native.Nat as N
+from Prim.Native.Nat use ℕ, ◌%◌
+use Rattle.fmath_angle.specs.Model as M
+from Rattle.fmath_angle.specs.Tables use atan_parts
+from Rattle.core.specs.Numbers.Elementary use Nearest64, atan, atan2
+use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops
+from Rattle.fmath_angle.crate.proofs.Ratio use quotient
+from Rattle.fmath_angle.crate.proofs.Turned use placed
+from Rattle.fmath_shared.specs.Lookup use in_table, masked_part, own_bits
+from Rattle.fmath_angle.crate.proofs.Points use
+    all_angles, all_points, flat_atan, flat_fits, flattest, greater, lesser, longest, shortest, sign_of, steep_atan,
+    steep_fits, sum_of, turn_of
+from Rattle.fmath_angle.crate.proofs.Quadrants use zeros
+from Rattle.fmath_shared.specs.Signs use back, size
+from RattleFloats.Ieee use canonicalize, is_sign_negative, with_sign
+from RattleFloats.Value use IsFinite
+from RattleIeee.Compare use eq, le, lt
+from std.Bool use false, true
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+pub turned-in_bounds-value : needs.turned-in_bounds-value-goal
+turned-in_bounds-value it =
+    let n = it.args.n in
+    let d = it.args.d in
+    let at = placed n d (quotient n d it.requires) in
+    let same : it.shifted.result ≡ Ops.◌+◌ (M.ratio n d).0 M.shift =
+      it.shifted.is ∙ ap (λ r. Ops.◌+◌ r.0 M.shift) it.ratio-q.ensures.value in
+    let bits = own_bits _ it.to_bits.result at.shifted.0 it.to_bits.range (it.to_bits.ensures.value ∙ same) in
+    subst (λ k. N.◌<◌ k 65) (sym (masked_part it.to_bits.result ∙ ap (λ b. b % 128) bits)) at.part
+
+pub turned-returns : needs.turned-returns-goal
+turned-returns it =
+    let n = it.args.n in
+    let d = it.args.d in
+    let at = placed n d (quotient n d it.requires) in
+    let ratio = it.ratio-q.ensures.value in
+    let same : it.shifted.result ≡ Ops.◌+◌ (M.ratio n d).0 M.shift =
+      it.shifted.is ∙ ap (λ r. Ops.◌+◌ r.0 M.shift) ratio in
+    let bits = own_bits _ it.to_bits.result at.shifted.0 it.to_bits.range (it.to_bits.ensures.value ∙ same) in
+    let part = masked_part it.to_bits.result ∙ ap (λ b. b % 128) bits in
+    let row = it.row-ah.ensures.value in
+    let mark : it.c.result ≡ M.mark (M.ratio n d).0 = it.c.is ∙ ap (λ s. Ops.◌-◌ s M.shift) same in
+    let ah = ap (λ r. r.0) row ∙ in_table atan_parts _ 0 _ _ _ part it.element-value.is it.element-value-2.is in
+    let al = ap (λ r. r.1) row ∙ in_table atan_parts _ 1 _ _ _ part it.element-value.is it.element-value-3.is in
+    let gh = ap (λ r. r.2) row ∙ in_table atan_parts _ 2 _ _ _ part it.element-value.is it.element-value-4.is in
+    let gl = ap (λ r. r.3) row ∙ in_table atan_parts _ 3 _ _ _ part it.element-value.is it.element-value-5.is in
+    rw (it.fast_two_sum.ensures.value, it.fast_two_sum-h-2.ensures.value, it.fast_two_sum-h.ensures.value, it.small.is,
+      it.beyond.ensures.value, it.yl.is, it.two_prod_err.ensures.value, it.y.is, it.off.is, mark, ratio, ah, al, gh, gl)
+      refl
+
+-- ---- `atan`
+pub atan-turned-h-requires : needs.atan-turned-h-requires-goal
+atan-turned-h-requires it =
+    flat_fits it.args.x it.abs-a.result (it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value)
+      it.abs-a.range.0 it.if-TINY-a.is it.if-a-BIG.is it.if-a-ONE.is
+
+pub atan-turned-h-else-a-ONE-requires : needs.atan-turned-h-else-a-ONE-requires-goal
+atan-turned-h-else-a-ONE-requires it =
+    steep_fits it.args.x it.abs-a.result (it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value)
+      it.abs-a.range.0 it.if-a-BIG.is it.if-a-ONE.is
+
+pub atan-returns-then-h-h : needs.atan-returns-then-h-h-goal
+atan-returns-then-h-h it =
+    let x = it.args.x in
+    let a = it.abs-a.result in
+    let is : a ≡ size x = it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value in
+    let h = it.if-a-ONE.value-field-0 in
+    let l = it.if-a-ONE.value-field-1 in
+    let answer : IsFinite h × Nearest64 (atan x) (with_sign (is_sign_negative x) h) =
+      elim it.if-a-ONE.branch [
+        | inl way ↦
+            let sum = way.turned-h.ensures.value in
+            let high = way.value-field-0-is ∙ ap (λ p. p.0) sum in
+            let low = way.value-field-1-is ∙ ap (λ p. p.1) sum in
+            let test = subst₂ (λ p q. eq (Ops.◌+◌ p (Ops.◌*◌ q M.clear)) p ≡ true) high low it.if-h-h.is in
+            subst (λ p. IsFinite p × Nearest64 (atan x) (with_sign (is_sign_negative x) p)) (sym high)
+              (flat_atan x a is it.abs-a.range.0 it.if-TINY-a.is it.if-a-BIG.is way.if-a-ONE.is test)
+        | inr way ↦
+            let sum = way.turned-h-else-a-ONE.ensures.value in
+            let high = way.value-field-0-is ∙ ap (λ p. p.0) sum in
+            let low = way.value-field-1-is ∙ ap (λ p. p.1) sum in
+            let test = subst₂ (λ p q. eq (Ops.◌+◌ p (Ops.◌*◌ q M.clear)) p ≡ true) high low it.if-h-h.is in
+            subst (λ p. IsFinite p × Nearest64 (atan x) (with_sign (is_sign_negative x) p)) (sym high)
+              (steep_atan x a is it.abs-a.range.0 it.if-a-BIG.is way.if-a-ONE.is test)
+      ] in
+    subst (Nearest64 (atan x))
+      (sym
+        (back (is_sign_negative x) h _ answer.0
+          (ap canonicalize it.from_bits.ensures.value ∙ it.to_bits.ensures.value ∙ it.copysign.ensures.value)))
+      answer.1
+
+-- ---- `atan2`
+pub atan2-turned-h-requires : needs.atan2-turned-h-requires-goal
+atan2-turned-h-requires it =
+    let a = it.abs.result in
+    let b = it.abs-2.result in
+    let s = it.steep.result in
+    let n : it.if-steep.value-field-0 ≡ lesser s a b = elim it.if-steep.branch [
+      | inl way ↦ rw (way.value-field-0-is, way.if-steep.is) refl
+      | inr way ↦ rw (way.value-field-0-is, way.if-steep.is) refl
+    ] in
+    let d : it.if-steep.value-field-1 ≡ greater s a b = elim it.if-steep.branch [
+      | inl way ↦ rw (way.value-field-1-is, way.if-steep.is) refl
+      | inr way ↦ rw (way.value-field-1-is, way.if-steep.is) refl
+    ] in
+    let both =
+      all_points s it.args.y it.args.x a b (it.abs.ensures.value ∙ ap (with_sign false) it.new.ensures.value)
+        (it.abs-2.ensures.value ∙ ap (with_sign false) it.new-2.ensures.value) it.abs.range.0 it.abs-2.range.0
+        (sym it.steep.is)
+        (subst₂ (λ p q. (le shortest p ≡ true) × (le q longest ≡ true) × (le (Ops.◌*◌ q flattest) p ≡ true)) n d
+          (it.if-SHORTEST-n.is, it.if-d-LONGEST.is, it.if-d-n.is)) in
+    subst₂ M.Fits (sym n) (sym d) both.1
+
+pub atan2-returns-then-h-h : needs.atan2-returns-then-h-h-goal
+atan2-returns-then-h-h it =
+    let y = it.args.y in
+    let x = it.args.x in
+    let a = it.abs.result in
+    let b = it.abs-2.result in
+    let a_is : a ≡ size y = it.abs.ensures.value ∙ ap (with_sign false) it.new.ensures.value in
+    let b_is : b ≡ size x = it.abs-2.ensures.value ∙ ap (with_sign false) it.new-2.ensures.value in
+    let s = it.steep.result in
+    let left = lt x zeros in
+    let n : it.if-steep.value-field-0 ≡ lesser s a b = elim it.if-steep.branch [
+      | inl way ↦ rw (way.value-field-0-is, way.if-steep.is) refl
+      | inr way ↦ rw (way.value-field-0-is, way.if-steep.is) refl
+    ] in
+    let d : it.if-steep.value-field-1 ≡ greater s a b = elim it.if-steep.branch [
+      | inl way ↦ rw (way.value-field-1-is, way.if-steep.is) refl
+      | inr way ↦ rw (way.value-field-1-is, way.if-steep.is) refl
+    ] in
+    let high : it.if-steep-then-d-n.value-field-0 ≡ (turn_of s left).0 = elim it.if-steep-then-d-n.branch [
+      | inl way ↦ rw (way.value-field-0-is, way.if-steep-then-d-n.is) refl
+      | inr way ↦ elim way.if-x-lt0.branch [
+          | inl on ↦ rw (way.value-field-0-is, on.value-field-0-is, way.if-steep-then-d-n.is, on.if-x-lt0.is) refl
+          | inr on ↦ rw (way.value-field-0-is, on.value-field-0-is, way.if-steep-then-d-n.is, on.if-x-lt0.is) refl
+        ]
+    ] in
+    let low : it.if-steep-then-d-n.value-field-1 ≡ (turn_of s left).1 = elim it.if-steep-then-d-n.branch [
+      | inl way ↦ rw (way.value-field-1-is, way.if-steep-then-d-n.is) refl
+      | inr way ↦ elim way.if-x-lt0.branch [
+          | inl on ↦ rw (way.value-field-1-is, on.value-field-1-is, way.if-steep-then-d-n.is, on.if-x-lt0.is) refl
+          | inr on ↦ rw (way.value-field-1-is, on.value-field-1-is, way.if-steep-then-d-n.is, on.if-x-lt0.is) refl
+        ]
+    ] in
+    let sign : it.if-steep-x.sign ≡ sign_of s left = elim it.if-steep-x.branch [
+      | inl way ↦ rw (way.sign-is, way.if-steep-x.is) refl
+      | inr way ↦ rw (way.sign-is, way.if-steep-x.is) refl
+    ] in
+    let (finite, fits) =
+      all_points s y x a b a_is b_is it.abs.range.0 it.abs-2.range.0 (sym it.steep.is)
+        (subst₂ (λ p q. (le shortest p ≡ true) × (le q longest ≡ true) × (le (Ops.◌*◌ q flattest) p ≡ true)) n d
+          (it.if-SHORTEST-n.is, it.if-d-LONGEST.is, it.if-d-n.is)) in
+    let sum : it.turned-h.result ≡ sum_of s left a b =
+      let h₀ = it.if-steep-then-d-n.value-field-0 in
+      let l₀ = it.if-steep-then-d-n.value-field-1 in
+      let σ = it.if-steep-x.sign in
+      let turn = turn_of s left in
+      it.turned-h.ensures.value
+      ∙ ap₂ (λ p q. M.turned p q h₀ l₀ σ) n d
+      ∙ ap₂ (λ p q. M.turned (lesser s a b) (greater s a b) p q σ) high low
+      ∙ ap (λ p. M.turned (lesser s a b) (greater s a b) turn.0 turn.1 p) sign in
+    let (number, near) =
+      all_angles s left y x a b a_is b_is finite fits refl
+        (subst (λ p. eq (Ops.◌+◌ p.0 (Ops.◌*◌ p.1 M.clear)) p.0 ≡ true) sum it.if-h-h.is) in
+    let h : it.turned-h.result.0 ≡ (sum_of s left a b).0 = ap (λ p. p.0) sum in
+    subst (Nearest64 (atan2 y x))
+      (sym
+        (back (is_sign_negative y) (sum_of s left a b).0 _ number
+          (ap canonicalize it.from_bits.ensures.value ∙ it.to_bits.ensures.value ∙ it.copysign.ensures.value
+            ∙ ap (λ p. canonicalize (with_sign (is_sign_negative y) p)) h)))
+      near

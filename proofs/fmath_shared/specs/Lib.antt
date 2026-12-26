@@ -13,3 +13,10 @@ pub mod Steps
 pub mod Sums
 pub mod Test
 pub mod Values
+pub mod Polynomials
+pub mod ArcSlopes
+pub mod ArcTable
+pub mod ArcOfPoints
+pub mod Mirror
+pub mod Signs
+pub mod Lookup

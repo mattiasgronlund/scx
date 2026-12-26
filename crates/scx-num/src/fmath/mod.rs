@@ -23,7 +23,7 @@
 //! double-double for under 2%.
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
-//! `log2` and `log10`.
+//! `log2`, `log10`, `atan` and `atan2`, whose rare paths in Rust have no proof there.
 //! `cos` and `acos` keep a plain-double fast path ahead of the double-double,
 //! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
 //! and each bound's proof.
@@ -114,6 +114,8 @@
 //! | `ln` | 32.6 to 14.7 | 21.8 to 10.5 | 38.3 to 14.8 | 26.4 to 10.5 |
 //! | `log2` | 34.8 to 21.2 | 25.4 to 12.3 | 41.1 to 22.7 | 34.0 to 14.4 |
 //! | `log10` | 39.9 to 21.2 | 26.2 to 12.3 | 43.2 to 21.5 | 31.1 to 13.1 |
+//! | `atan` | 47.3 to 31.6 | 35.9 to 18.0 | 55.5 to 28.4 | 45.6 to 17.7 |
+//! | `atan2` | 45.8 to 36.4 | 40.3 to 26.9 | 59.4 to 34.5 | 52.9 to 25.0 |
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -129,6 +131,9 @@
 //! [`f64::NAN`], whatever NaN came in.
 
 mod accurate;
+mod angle;
+#[rustfmt::skip]
+mod atan_table;
 mod big;
 pub(crate) mod dd;
 mod degrees;
@@ -316,14 +321,14 @@ pub fn acos(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn atan(x: f64) -> f64 {
-    inverse::atan(x)
+    angle::atan(x)
 }
 
 /// The angle of the point `(x, y)`, in `[-pi, pi]`.
 #[inline]
 #[must_use]
 pub fn atan2(y: f64, x: f64) -> f64 {
-    inverse::atan2(y, x)
+    angle::atan2(y, x)
 }
 
 /// The hyperbolic sine.

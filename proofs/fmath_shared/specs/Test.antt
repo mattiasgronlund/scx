@@ -28,6 +28,7 @@ from reals.Field.CompleteField use rat
 from reals.Rational.Dec use T
 use reals.Rational.Rat as Q
 from reals.Rational.Rat use nat, ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌//◌, ◌≤◌ as ◌≤ℚ◌
+use reals.Rational.RatLaws as QL
 from reals.Rational.RatLaws use ℚ_algebra, ≤_antisymm, ≤_dec
 use reals.Solver.Order as Order
 from std.Bool use true
@@ -60,19 +61,33 @@ plain e v a b A B (less, size) it =
 
 -- ---- The rounding test, with a product and a sum
 
-more : ℚ
-more = 129 // 262144
+-- A factor above 1 that is enough for an error of e parts of the sum.
+pub record Margin (e : ℚ) (factor : Float) : Type 0 where
+  pub more : ℚ
+  pub good : Good factor
+  pub is : val factor ≡ Q.𝟙 +ℚ more
+  pub size : (1 // (2 ^ 40) ≤ℚ more) × (more ≤ℚ 1 // 100)
+  pub part : (Q.𝟘 ≤ℚ e) × (e ≤ℚ 1 // (2 ^ 60))
+  pub enough : e +ℚ 1 // (2 ^ 80) ≤ℚ (1 // (2 ^ 54) -ℚ e) *ℚ (more -ℚ 1 // (2 ^ 52))
 
-clear_is : Good clear_margin × (val clear_margin ≡ Q.𝟙 +ℚ more)
-unfolding tests more
-clear_is = ((tt, tt), ≤_antisymm _ _ tt tt)
+closely : Margin (bit 65) clear_margin
+unfolding tests
+closely = record {
+  more = 129 // 262144;
+  good = (tt, tt);
+  is = ≤_antisymm _ _ tt tt;
+  size = (tt, tt);
+  part = (tt, tt);
+  enough = tt;
+}
 
-pub clear_plainly : (v : ℝ) (sum : D.Double)
-    → IsNormal (bit 65) v sum
-    → eq (Ops.◌+◌ sum.0 (Ops.◌*◌ sum.1 clear_margin)) sum.0 ≡ true
+pub clear_with : (e : ℚ) (factor : Float) (v : ℝ) (sum : D.Double)
+    → Margin e factor
+    → IsNormal e v sum
+    → eq (Ops.◌+◌ sum.0 (Ops.◌*◌ sum.1 factor)) sum.0 ≡ true
     → Rounds binary64 v sum.0
-unfolding Rounds more
-clear_plainly v sum it test go =
+unfolding Rounds
+clear_with e factor v sum margin it test go =
     let (lo, below, down) = under in
     let (hi, above, up) = over in
     go (lo, hi,
@@ -82,6 +97,9 @@ clear_plainly v sum it test go =
         unfold follows in tt,
       down, up)
   where
+    more : ℚ
+    more = margin.more
+
     h : ℚ
     h = val sum.0
 
@@ -92,36 +110,61 @@ clear_plainly v sum it test go =
     both = h +ℚ l
 
     error : ℚ
-    error = bit 65 *ℚ Q.abs h
+    error = e *ℚ Q.abs h
 
     reach : ℚ
     reach = 1 // (2 ^ 54) *ℚ Q.abs h
 
     w : Float
-    w = Ops.◌*◌ sum.1 clear_margin
+    w = Ops.◌*◌ sum.1 factor
 
     far : ℚ
     far = h +ℚ val w
 
-    scaled : l *ℚ val clear_margin ≡ l *ℚ (Q.𝟙 +ℚ more)
-    scaled = ap (λ c. l *ℚ c) clear_is.1
+    scaled : l *ℚ val factor ≡ l *ℚ (Q.𝟙 +ℚ more)
+    scaled = ap (λ c. l *ℚ c) margin.is
 
     small : l *ℚ (Q.𝟙 +ℚ more) ≤± nat 2 *ℚ (1 // (2 ^ 52) *ℚ Q.abs h)
-    small = S.lin (it.low & within_size h) (reify atom) unfold follows in tt
+    small =
+        S.lin
+          (it.low
+            & times {a = l} {b = 1 // (2 ^ 52) *ℚ Q.abs h} {c = more} {d = 1 // 100} it.low
+                (S.lin margin.size (reify atom) unfold follows in tt)
+            & within_size h)
+          (reify atom) unfold follows in tt
 
-    product : Good w × (val w ≡ fl binary64 (l *ℚ val clear_margin))
+    H : Q.𝟘 ≤ℚ Q.abs h
+    H = S.lin it.range (reify atom) unfold follows in tt
+
+    part : error ≤ℚ 1 // (2 ^ 60) *ℚ Q.abs h
+    part = S.lin (margin.part.1 ✕ H) (reify atom) unfold follows in tt
+
+    -- What the margin adds to a low part that is not small.
+    added : (a : ℚ) → reach -ℚ error ≤ℚ a → error +ℚ 1 // (2 ^ 80) *ℚ Q.abs h ≤ℚ a *ℚ (more -ℚ 1 // (2 ^ 52))
+    added a k =
+        let some : Q.𝟘 ≤ℚ more -ℚ 1 // (2 ^ 52) =
+          S.lin margin.size (reify atom) unfold follows in tt in
+        S.lin (margin.enough ✕ H & k ✕ some) (reify atom) unfold follows in tt
+
+    product : Good w × (val w ≡ fl binary64 (l *ℚ val factor))
     product =
-        mul_good _ _ it.good.1 clear_is.0
+        mul_good _ _ it.good.1 margin.good
           (to_abs _ _ (S.lin (scaled & small & it.range) (reify atom) unfold follows in tt))
 
     -- The product's own error is far below what the margin leaves.
-    size_of : Q.abs (l *ℚ val clear_margin) ≤ℚ nat 2 *ℚ Q.abs l
+    size_of : Q.abs (l *ℚ val factor) ≤ℚ nat 2 *ℚ Q.abs l
     size_of =
-        to_abs _ _ (S.lin (scaled & within_size l) (reify atom) unfold follows in tt)
+        to_abs _ _
+          (S.lin
+            (scaled
+              & times {a = l} {b = Q.abs l} {c = more} {d = 1 // 100} (within_size l)
+                  (S.lin margin.size (reify atom) unfold follows in tt)
+              & within_size l)
+            (reify atom) unfold follows in tt)
 
     off : val w -ℚ l *ℚ (Q.𝟙 +ℚ more) ≤± 1 // (2 ^ 52) *ℚ Q.abs l +ℚ 1 // (2 ^ 1075)
     off =
-        S.lin (product.1 & fl_error binary64 (l *ℚ val clear_margin) & size_of & scaled) (reify atom)
+        S.lin (product.1 & fl_error binary64 (l *ℚ val factor) & size_of & scaled) (reify atom)
           unfold follows in tt
 
     little : val w ≤± 1 // (2 ^ 50) *ℚ Q.abs h
@@ -156,8 +199,8 @@ clear_plainly v sum it test go =
           snaps _ _ it.good.0 some
             (S.lin (within_size h) (reify atom) unfold follows in tt))
       | inr k ↦ (far, elim (abs_cases l) [
-          | inl s ↦ absurd (S.lin (s & k & it.range) (reify atom) unfold follows in tt)
-          | inr s ↦ S.lin (s & k & off & it.range) (reify atom) unfold follows in tt
+          | inl s ↦ absurd (S.lin (s & k & part & it.range) (reify atom) unfold follows in tt)
+          | inr s ↦ S.lin (s & added (Q.neg l) (S.lin (QL.total _ _ k) (reify atom) unfold follows in tt) & off & it.range) (reify atom) unfold follows in tt
         ], tried)
     ]
 
@@ -167,7 +210,13 @@ clear_plainly v sum it test go =
           snaps _ _ it.good.0 some
             (S.lin (within_size h) (reify atom) unfold follows in tt))
       | inr k ↦ (far, elim (abs_cases l) [
-          | inl s ↦ S.lin (s & k & off & it.range) (reify atom) unfold follows in tt
-          | inr s ↦ absurd (S.lin (s & k & it.range) (reify atom) unfold follows in tt)
+          | inl s ↦ S.lin (s & added l (S.lin (QL.total _ _ k) (reify atom) unfold follows in tt) & off & it.range) (reify atom) unfold follows in tt
+          | inr s ↦ absurd (S.lin (s & k & part & it.range) (reify atom) unfold follows in tt)
         ], tried)
     ]
+
+pub clear_plainly : (v : ℝ) (sum : D.Double)
+    → IsNormal (bit 65) v sum
+    → eq (Ops.◌+◌ sum.0 (Ops.◌*◌ sum.1 clear_margin)) sum.0 ≡ true
+    → Rounds binary64 v sum.0
+clear_plainly v sum = clear_with (bit 65) clear_margin v sum closely

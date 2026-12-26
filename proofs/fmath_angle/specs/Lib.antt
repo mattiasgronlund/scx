@@ -1,0 +1,5 @@
+-- What `atan` and `atan2` promise, and what their parts compute.
+pub mod Model
+pub mod Tables
+pub use Rattle.fmath_angle.specs.Model as model
+pub use Rattle.core.specs.Numbers.Elementary as elementary

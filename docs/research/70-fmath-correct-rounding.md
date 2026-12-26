@@ -242,6 +242,17 @@ nonzero multiple of a fixed unit. So `atan(y/x)` rounds as `y/x` does. The comme
 branch in `inverse.rs` gives the proof. The worst-case counter-example was `y =
 5.13067100162297e-290`, `x = 2.305843009213694e18`.
 
+**12-26: `atan` and `atan2` have a fast path of their own**, `turned` in `angle.rs`, within
+`127 2^-68` relative. A copy in Rattle is proved, with both functions (`proofs/fmath_angle`). The text
+above now holds for `atan_rare` and `atan2_rare`, which take over where the test of `turned` fails
+(about 1 call in 125 for `atan`).
+
+- **One division.** With `t = n/d` and `c` the nearest multiple of 1/64, `u = (t - c)/(1 + t c)` needs a
+  second division. The code takes `y = (t - c)/(1 + c^2)`, with `1/(1 + c^2)` from the table. For
+  `s = c y`, `(1 - s)(1 + s^2)(1 + s^4)` is `(1 - s^8)/(1 + s)`, and `u = y - y s/(1 + s)`.
+- **The limits.** `atan` takes the fast path for `2^-27 <= |x| <= 2^60`. In `atan2` the shorter side is at
+  least `2^-500`, the longer side is at most `2^500`, and their ratio is at least `2^-60`.
+
 ### 4.5 `hypot`, `cbrt`
 
 | path | bound | radius |
