@@ -14,7 +14,7 @@ permitted too. Rattle proves no more for its own functions, which the rare paths
 | `exp2` | `fmath_exp/` | the fast path, with that of `exp`; the rare path calls Rattle's own proved `exp2_nearest` |
 | `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1` | `fmath_exp/` | the fast paths, with that of `exp`; the rare paths call Rattle's own proved `sinh_nearest` and so on |
 | `cbrt`, `hypot` | `fmath_root/` | all of both, with the exact searches of `fmath/exact_root.rs` |
-| `ln`, `log2`, `log10` | `fmath_log/` | the fast paths; the rare paths call Rattle's own proved `ln_nearest` and so on |
+| `ln`, `log2`, `log10`, `ln_1p` | `fmath_log/` | the fast paths; the rare paths call Rattle's own proved `ln_nearest` and so on |
 | `atan`, `atan2`, `asin`, `acos` | `fmath_angle/` | the fast paths; the rare paths call Rattle's own proved `atan_nearest` and so on |
 | `sin`, `cos`, `sin_cos`, `tan` | `fmath_trig/` | the fast paths; the rare paths call Rattle's own `sin_almost_nearest` and so on |
 

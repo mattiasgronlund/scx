@@ -328,8 +328,35 @@ pub(super) fn ln_twice_dd(a: f64) -> (f64, f64) {
     ln_join(e + 1.0, lm)
 }
 
-/// `ln(1 + x)`.
+const ONE: f64 = 1.0;
+/// Below `2^-7`, the series of [`near_one`] is faster than [`fast_ln`].
+const SERIES: f64 = 0.0078125;
+/// `2^1000`: no step of [`two_sum`] overflows up to here.
+const FAR: f64 = f64::from_bits(0x7e70_0000_0000_0000);
+
+/// `ln(1 + x)`, correctly rounded: with `1 + x = s + e`, it is `ln(s) + e/s` when its rounding
+/// test passes, else [`ln_1p_rare`]. The next term is below `2^-106`.
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
 pub(super) fn ln_1p(x: f64) -> f64 {
+    let a = x.abs();
+    if SERIES <= a && a <= FAR && -ONE < x {
+        let (s, e) = two_sum(ONE, x);
+        let (h, l) = fast_ln(s.to_bits());
+        let (h, l) = fast_two_sum(h, l + e / s);
+        if h + l * CLEAR == h {
+            return h;
+        }
+    }
+    ln_1p_rare(x)
+}
+
+/// [`ln_1p`] where its rounding test fails, and for the arguments that it does not take.
+#[inline(never)]
+fn ln_1p_rare(x: f64) -> f64 {
     // Below 2^-54, x - x^2/2 rounds to x.
     if x.abs() < 5.551115123125783e-17 {
         return x;
@@ -377,9 +404,13 @@ mod tests {
             same(log2(x), log2_rare(x), "log2", x);
             same(log10(x), log10_rare(x), "log10", x);
         };
+        let check_1p = |x: f64| same(ln_1p(x), ln_1p_rare(x), "ln_1p", x);
         let mut failed = 0;
         let mut r = Rng::new(0x2195_01e5);
         for i in 0..n {
+            check_1p(log_uniform(&mut r, -10.0, 4.0));
+            check_1p(log_uniform(&mut r, -60.0, 1022.0));
+            check_1p(log_uniform(&mut r, -53.0, 0.0).abs() - 1.0);
             let most = if i % 2 == 0 { 1022.0 } else { 2.0 };
             let x = log_uniform(&mut r, -most, most).abs();
             check(x);
@@ -402,6 +433,14 @@ mod tests {
         (-200..=200).for_each(|i| check(ulps(1.0, i)));
         for name in ["log", "log2", "log10"] {
             hard_cases(name).into_iter().for_each(check);
+        }
+        // The ends of the range of the fast path of `ln_1p`, and what lies outside it.
+        for x in [SERIES, -SERIES, FAR, -1.0, 1.0, f64::MAX, f64::MIN_POSITIVE] {
+            (-200..=200).for_each(|i| check_1p(ulps(x, i)));
+        }
+        hard_cases("log1p").into_iter().for_each(check_1p);
+        for x in [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            check_1p(x);
         }
         // The exact results.
         for k in -1022..=1023 {

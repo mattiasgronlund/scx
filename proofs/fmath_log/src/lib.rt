@@ -1,4 +1,4 @@
-//! `ln`, `log2` and `log10` of solidcorex's `fmath`, with a proof that they are correctly rounded.
+//! `ln`, `log2`, `log10` and `ln_1p` of solidcorex's `fmath`, with a proof that they are correctly rounded.
 //!
 //! The functions follow `fmath/log` of the Rust crate line by line. `Real` is an `f64`
 //! whose operations need no proof that they give no NaN.
@@ -200,4 +200,55 @@ fn log10_rare(x: f64) -> f64
         return f64::NAN;
     }
     x.log10_nearest()
+}
+
+/// `2^-7`.
+const SERIES: Real = 0.0078125;
+/// `2^1000`.
+const FAR: Real = MaybeNan::new(f64::from_bits(0x7e70_0000_0000_0000));
+
+/// `a + b` as its double and what that misses.
+#[total]
+#[inline]
+fn two_sum(a: Real, b: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.two_sum a b }
+{
+    let s = a + b;
+    let bb = s - a;
+    let e = (a - (s - bb)) + (b - bb);
+    (s, e)
+}
+
+/// `ln(1 + x)`, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn ln_1p(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.ln_1p x) result }
+{
+    let z = Real::new(x);
+    let a = z.abs();
+    if SERIES <= a && a <= FAR && -ONE < z {
+        let (s, e) = two_sum(ONE, z);
+        let (h, l) = fast_ln(s.to_bits());
+        let (h, l) = fast_two_sum(h, l + e / s);
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.to_bits());
+        }
+    }
+    ln_1p_rare(x)
+}
+
+/// [`ln_1p`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn ln_1p_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.ln_1p x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x < -1.0 {
+        return f64::NAN;
+    }
+    x.ln_1p_nearest()
 }

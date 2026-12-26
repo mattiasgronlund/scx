@@ -6,6 +6,7 @@ mod Cube
 mod Wide
 mod Times
 mod Top
+mod Plus
 from Rattle.fmath_shared.specs.Lookup use in_table, masked_part, masked_word
 from Rattle.fmath_log.crate.proofs.Top use decided, ln_estimate, log10_estimate, log2_estimate, of_nan
 use Rattle.core.specs.Numbers.Elementary.Functions as Functions
@@ -13,13 +14,16 @@ use Rattle.fmath_log.specs.Model as M
 from Rattle.fmath_log.specs.Tables use ln_parts
 from Prim.Native.Nat use ◌%◌, ◌+◌, ◌/◌, ◌^◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.fmath_log.crate.proofs.Plus use below_nan, own_word, plus_answer, sum_finite
+from Rattle.fmath_log.crate.proofs.Top use same_unless_nan
+from RattleFloats.Ieee use canonicalize
 from Rattle.fmath_log.crate.needs use
     fast_ln-returns-goal, ln-returns-goal, ln-returns-then-h-h-goal,
     ln_rare-returns-goal, ln_rare-returns-then-is_nan-goal, log2-returns-goal,
     log2-returns-then-h-h-goal, log2_rare-returns-goal, log2_rare-returns-then-is_nan-goal,
     log10-returns-goal, log10-returns-then-h-h-goal, log10_rare-returns-goal,
-    log10_rare-returns-then-is_nan-goal
-from Rattle.core.specs.Numbers.Elementary use Nearest64, ln, log10, log2
+    log10_rare-returns-then-is_nan-goal, ln_1p-returns-then-h-h-goal, ln_1p_rare-returns-then-x-lt-goal
+from Rattle.core.specs.Numbers.Elementary use Nearest64, ln, ln_1p, log10, log2
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
 pub fast_ln-returns {𝓁} : fast_ln-returns-goal {𝓁}
@@ -91,3 +95,27 @@ log10_rare-returns known = known.log10_nearest.ensures.value
 
 pub log10_rare-returns-then-is_nan {𝓁} : log10_rare-returns-then-is_nan-goal {𝓁}
 log10_rare-returns-then-is_nan known = of_nan Functions.log10 known.args.x _ grind_qf refl
+
+pub ln_1p-returns-then-h-h {𝓁} : ln_1p-returns-then-h-h-goal {𝓁}
+ln_1p-returns-then-h-h known =
+    let z = known.new-z.result in
+    let sum = known.two_sum-s.ensures.value in
+    let finite =
+      subst (λ p. RattleFloats.Value.IsFinite p.0) (sym sum)
+        (sum_finite z known.abs-a.result known.new-z.range.0 known.abs-a.ensures.value
+          (known.if-SERIES-a.is, known.if-a-FAR.is, known.if-ONE-z.is)) in
+    let bits = own_word _ known.to_bits.result finite known.to_bits.range known.to_bits.ensures.value in
+    let made : known.fast_two_sum-h.result ≡ M.fast_ln_1p z =
+      rw (known.fast_two_sum-h.ensures.value, known.fast_ln-h.ensures.value, bits, sum) refl in
+    let answer =
+      plus_answer known.args.x z known.abs-a.result known.fast_two_sum-h.result (sym known.new-z.ensures.value)
+        known.new-z.range.0 known.abs-a.ensures.value
+        (known.if-SERIES-a.is, known.if-a-FAR.is, known.if-ONE-z.is) made known.if-h-h.is in
+    subst (Nearest64 (ln_1p known.args.x))
+      (sym
+        (same_unless_nan _ known.fast_two_sum-h.result.0 answer.0
+          (ap canonicalize known.from_bits.ensures.value ∙ known.to_bits-then-h-h.ensures.value)))
+      answer.1
+
+pub ln_1p_rare-returns-then-x-lt {𝓁} : ln_1p_rare-returns-then-x-lt-goal {𝓁}
+ln_1p_rare-returns-then-x-lt known = below_nan known.args.x _ known.if-x-lt.is refl

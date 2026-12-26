@@ -76,7 +76,7 @@ half_is : RattleFloats.Proofs.Held.half binary64 *ℚ step binary64 1021 ≤ℚ 
 unfolding tests
 half_is = tt
 
-one_or_away : (x : Float) → Good x → (val x ≡ Q.𝟙) ⊎ (1 // (2 ^ 53) ≤ℚ Q.abs (val x -ℚ Q.𝟙))
+pub one_or_away : (x : Float) → Good x → (val x ≡ Q.𝟙) ⊎ (1 // (2 ^ 53) ≤ℚ Q.abs (val x -ℚ Q.𝟙))
 one_or_away x H = elim (≤_dec (1 // 2) (val x)) [
   | inr h ↦
       let a = Ord.neg-≤-abs ℚ_algebra (val x -ℚ Q.𝟙) in
@@ -160,13 +160,13 @@ rounds_zero v is go =
     go (Q.𝟘, Q.𝟘, lin is (reify atom) unfold follows in tt,
       lin is (reify atom) unfold follows in tt, zero_rounds, zero_rounds)
 
-finite_of : (x : Float) → le least x ≡ true → le x most ≡ true → IsFinite x
+pub finite_of : (x : Float) → le least x ≡ true → le x most ≡ true → IsFinite x
 finite_of (nan _ _ _) never _ = absurd (false≢true never)
 finite_of (inf false) _ never = absurd (false≢true never)
 finite_of (inf true) never _ = absurd (false≢true never)
 finite_of (fin _ _ _) _ _ = tt
 
-same_unless_nan : (x z : Float) → IsFinite z → canonicalize x ≡ z → x ≡ z
+pub same_unless_nan : (x z : Float) → IsFinite z → canonicalize x ≡ z → x ≡ z
 same_unless_nan (nan _ _ _) z finite same = absurd (subst IsFinite (sym same) finite)
 same_unless_nan (inf _) _ _ same = same
 same_unless_nan (fin _ _ _) _ _ same = same
@@ -190,7 +190,7 @@ pub record Estimate (f : ℚ → ℝ) (make : ℕ → Float × Float) : Type 0 w
   pub at_one : make (Ops.to_bits M.one) ≡ (Ops.lit 0, Ops.lit 0)
   pub zero : f Q.𝟙 ≤± rat Q.𝟘
 
-ln_near : (z : Float) → Good z → Q.◌<◌ Q.𝟘 (val z) → least_normal binary64 ≤ℚ val z
+pub ln_near : (z : Float) → Good z → Q.◌<◌ Q.𝟘 (val z) → least_normal binary64 ≤ℚ val z
     → 1 // (2 ^ 53) ≤ℚ Q.abs (val z -ℚ Q.𝟙)
     → Sized (bit 66) (Functions.ln (val z)) (M.fast_ln (Ops.to_bits z))
 ln_near z G P normal away = near_cut _ _ _ _ _ (cut z G normal) P away

@@ -168,6 +168,10 @@ above 0. A copy in Rattle is proved, with `ln` (`proofs/fmath_log`). The text ab
 - **`log2` and `log10`** multiply the pair of `fast_ln` by `1/ln(2)` or `1/ln(10)` in two parts. The pair
   is in fact within `2^-66`, and the product adds less than `2^-98`, so the same test holds. Both are proved
   in the same crate. An exact result, such as `log2(8)`, passes the test.
+- **`ln_1p`** (12-26) is `ln(s) + e/s`, with `1 + x = s + e` and the pair of `fast_ln` for `ln(s)`. The next
+  term is below `2^-106`, and `|ln(s)|` is above `1/600`, so the same test holds. It is proved in the same
+  crate. The path takes `|x|` from `2^-7` to `2^1000`. Below that, the series of `ln_1p_dd` is faster, and
+  `ln_1p_rare` has it.
 
 ### 4.2a `exp_m1`, `ln_1p`, `log`, `asinh`, `acosh`, `atanh` (12-22, PF5073)
 

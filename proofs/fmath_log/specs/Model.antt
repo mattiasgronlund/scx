@@ -1,7 +1,7 @@
 -- What the code computes, operation by operation.
 use Prim.Native.Nat as N
 from Prim.Native.Nat use ℕ, ◌^◌
-from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, ◌*◌, ◌+◌, ◌-◌
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, to_bits, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 pub from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
 from Rattle.core.specs.Numbers.Elementary.Models.QuarterTurns use at_or
 from Rattle.fmath_log.specs.Tables use ln_parts
@@ -102,3 +102,14 @@ fast_log2 bits = let y = fast_ln bits in times y.0 y.1 (lit 0x3ff71547652b82fe) 
 
 abbrev pub fast_log10 : ℕ → Float × Float
 fast_log10 bits = let y = fast_ln bits in times y.0 y.1 (lit 0x3fdbcb7b1526e50e) (lit 0x3c695355baaafad3)
+
+abbrev pub two_sum : (a b : Float) → Float × Float
+two_sum a b =
+    let s = a + b in
+    let bb = s - a in (s, a - (s - bb) + (b - bb))
+
+-- ln (1 + x), with 1 + x = s + e
+abbrev pub fast_ln_1p : Float → Float × Float
+fast_ln_1p x =
+    let sum = two_sum one x in
+    let y = fast_ln (to_bits sum.0) in fast_two_sum y.0 (y.1 + sum.1 / sum.0)

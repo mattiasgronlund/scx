@@ -23,8 +23,8 @@
 //! double-double for under 2%.
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
-//! `log2`, `log10`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`, `sinh`,
-//! `cosh`, `sinh_cosh`, `tanh` and `exp_m1`, whose rare paths in Rust have no proof there.
+//! `log2`, `log10`, `ln_1p`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`,
+//! `sinh`, `cosh`, `sinh_cosh`, `tanh` and `exp_m1`, whose rare paths in Rust have no proof there.
 //! `docs/research/70-fmath-correct-rounding.md` holds the design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
@@ -114,6 +114,7 @@
 //! | `ln` | 32.6 to 14.7 | 21.8 to 10.5 | 38.3 to 14.8 | 26.4 to 10.5 |
 //! | `log2` | 34.8 to 21.2 | 25.4 to 12.3 | 41.1 to 22.7 | 34.0 to 14.4 |
 //! | `log10` | 39.9 to 21.2 | 26.2 to 12.3 | 43.2 to 21.5 | 31.1 to 13.1 |
+//! | `ln_1p` | 36.5 to 21.3 | 25.1 to 13.2 | 51.3 to 27.0 | 39.4 to 17.7 |
 //! | `atan` | 44.5 to 29.0 | 33.7 to 17.0 | 52.2 to 25.5 | 42.8 to 16.5 |
 //! | `atan2` | 45.8 to 38.0 | 40.1 to 28.1 | 59.4 to 33.3 | 52.8 to 25.0 |
 //! | `asin` | 60.9 to 39.5 | 50.1 to 28.5 | 81.1 to 42.5 | 68.1 to 30.2 |
@@ -130,7 +131,8 @@
 //!
 //! Above 40 (`tanh`: above 20), the last five take their old paths. That costs the same as before on x86-64. On
 //! wasm32, `sinh` is slower there (34.9 to 46.7 waiting, 24.2 to 34.9 independent), and so is
-//! `exp_m1` (36.3 to 45.0, 24.1 to 34.5). The cause is not known.
+//! `exp_m1` (36.3 to 45.0, 24.1 to 34.5). The cause is not known. Below `2^-7`, `ln_1p` takes its
+//! old path, and the test for that costs up to 0.8 ns.
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
