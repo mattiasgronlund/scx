@@ -155,3 +155,16 @@ fast_atanh a =
     let y = fast_ln (to_bits r) in
     fast_two_sum (y.0 * half_of_one)
       ((y.1 + ratio_rest above.0 above.1 below.0 below.1 r / above.0) * half_of_one)
+
+-- ---- (h + l) / (g + m), and the rounding test for it
+abbrev pub quotient : (h l g m : Float) → Float × Float
+quotient h l g m =
+    let inverse = one / g in
+    let q = h * inverse in
+    let p = q * g in fast_two_sum q ((h - p - two_prod_err q g p + (l - q * m)) * inverse)
+
+abbrev pub clear_ratio : Float
+clear_ratio = lit 0x3ff0040800000000
+
+abbrev pub fast_log : (x base : ℕ) → Float × Float
+fast_log x base = let a = fast_ln x in let b = fast_ln base in quotient a.0 a.1 b.0 b.1

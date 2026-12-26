@@ -191,6 +191,7 @@ LOG = Unit(
     rust={
         "log": f"{FMATH}/log.rs",
         "hyper_inverse": f"{FMATH}/hyper_inverse.rs",
+        "wave": f"{FMATH}/wave.rs",
         "ln_table": f"{FMATH}/ln_table.rs",
         "tables": f"{FMATH}/tables.rs",
         "dd": f"{FMATH}/dd.rs",
@@ -208,6 +209,9 @@ LOG = Unit(
         ("lib", "log10"): "log",
         ("lib", "two_sum"): "eft",
         ("lib", "ln_1p"): "log",
+        ("lib", "quotient"): "wave",
+        ("lib", "fast_log"): "log",
+        ("lib", "log"): "log",
         ("lib", "of_root"): "hyper_inverse",
         ("lib", "asinh"): "hyper_inverse",
         ("lib", "acosh"): "hyper_inverse",
@@ -219,10 +223,12 @@ LOG = Unit(
             "two_prod_err": "crate::eft",
             "two_sum": "crate::eft",
             "at": "super::dd",
+            "quotient": "super::wave",
             "LN_PARTS": "super::ln_table",
             "LN2_HI42": "super::tables",
             "LN2_LO42": "super::tables",
         },
+        "wave": {"fast_two_sum": "crate::eft", "two_prod_err": "crate::eft"},
         "hyper_inverse": {
             "fast_two_sum": "crate::eft",
             "two_prod_err": "crate::eft",
@@ -242,6 +248,9 @@ LOG = Unit(
         ("mod", "ln"): "fn ln(x: f64) -> f64 { log::ln(x) }",
         ("mod", "log2"): "fn log2(x: f64) -> f64 { log::log2(x) }",
         ("mod", "log10"): "fn log10(x: f64) -> f64 { log::log10(x) }",
+        ("mod", "log"): "fn log(x: f64, base: f64) -> f64 { log::log(x, base) }",
+        ("lib", "log_rare"): "fn log_rare(x: f64, base: f64) -> f64"
+        " { fmath_exact_log::log_almost_nearest(x, base) }",
         ("mod", "ln_1p"): "fn ln_1p(x: f64) -> f64 { log::ln_1p(x) }",
         ("lib", "row"): "fn row(number: u64, high: u64, low: u64) -> (Real, Real, Real)"
         " { ( MaybeNan::new(f64::from_bits(number)), MaybeNan::new(f64::from_bits(high)),"
@@ -269,6 +278,8 @@ LOG = Unit(
     tables=("LN_PARTS",),
     table_files=("ln_table", "rt_tables"),
     not_proved=(
+        "of `log`, the Rust `log_rare`, which also decides all special values: `special`, `ln_dd`, `dd::div`,"
+        " `dd::round_or` and `accurate.rs` (Rattle's copy calls `fmath_exact_log`, a proved search with no Rust copy)",
         "of the logarithms, the Rust `ln_rare`, `log2_rare`, `log10_rare` and `ln_1p_rare`: `split`,"
         " `round_log`, `ln_1p_dd` and `accurate.rs` (Rattle's copies call its own proved `ln_nearest` and so on)",
         "of `asinh`, `acosh` and `atanh`, the Rust `asinh_rare`, `acosh_rare` and `atanh_rare` in `hyper.rs`,"

@@ -24,3 +24,4 @@ pub mod Odd
 pub mod Signs
 pub mod Lookup
 pub mod Root
+pub mod Ratio

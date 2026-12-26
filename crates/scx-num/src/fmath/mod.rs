@@ -23,10 +23,10 @@
 //! double-double for under 2%.
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
-//! `log2`, `log10`, `ln_1p`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`,
-//! `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh`, `atanh`, `powi` and `powf`,
-//! whose rare paths in Rust have no proof there. Of `sind`, `cosd` and `sincosd` only the fast
-//! paths are proved.
+//! `log2`, `log10`, `log`, `ln_1p`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`,
+//! `tan`, `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh`, `atanh`, `powi` and
+//! `powf`, whose rare paths in Rust have no proof there. Of `sind`, `cosd` and `sincosd` only the
+//! fast paths are proved.
 //! `docs/research/70-fmath-correct-rounding.md` holds the design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
@@ -118,6 +118,7 @@
 //! | `log2` | 34.8 to 21.2 | 25.4 to 12.3 | 41.1 to 22.7 | 34.0 to 14.4 |
 //! | `log10` | 39.9 to 21.2 | 26.2 to 12.3 | 43.2 to 21.5 | 31.1 to 13.1 |
 //! | `ln_1p` | 36.5 to 21.3 | 25.1 to 13.2 | 51.3 to 27.0 | 39.4 to 17.7 |
+//! | `log` | 61.3 to 29.3 | 49.5 to 18.1 | 70.3 to 34.8 | 61.5 to 25.6 |
 //! | `atan` | 44.5 to 29.0 | 33.7 to 17.0 | 52.2 to 25.5 | 42.8 to 16.5 |
 //! | `atan2` | 45.8 to 38.0 | 40.1 to 28.1 | 59.4 to 33.3 | 52.8 to 25.0 |
 //! | `asin` | 60.9 to 39.5 | 50.1 to 28.5 | 81.1 to 42.5 | 68.1 to 30.2 |

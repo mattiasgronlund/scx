@@ -56,21 +56,21 @@ scaled_by {p} {a} {q} {e} size it =
 -- What the quotient takes: the first parts are not tiny, and the second ones are far below them.
 pub record Divided (h l g m : Float) : Type 0 where
   pub good : (Good h × Good l) × (Good g × Good m)
-  pub above : (1 // (2 ^ 27) ≤ abs (val h)) × (abs (val h) ≤ nat 4)
-  pub below : (1 // (2 ^ 27) ≤ abs (val g)) × (abs (val g) ≤ nat 4)
+  pub above : (1 // (2 ^ 60) ≤ abs (val h)) × (abs (val h) ≤ nat 1000)
+  pub below : (1 // (2 ^ 60) ≤ abs (val g)) × (abs (val g) ≤ nat 1000)
   pub low : (val l ≤± nat 2 * u * abs (val h)) × (val m ≤± nat 2 * u * abs (val g))
 
-closed : (Good unity × (val unity ≡ 𝟙)) × (v ≤ 1 // (2 ^ 200)) × (𝟘 ≤ v) × (nat (2 ^ 60) ≤ nat (2 ^ 1000))
-    × (nat (2 ^ 60) ≤ nat (2 ^ 1020)) × (abs 𝟙 ≡ 𝟙) × (nat (2 ^ 60) ≤ nat (2 ^ 999))
+closed : (Good unity × (val unity ≡ 𝟙)) × (v ≤ 1 // (2 ^ 200)) × (𝟘 ≤ v) × (nat (2 ^ 140) ≤ nat (2 ^ 1000))
+    × (nat (2 ^ 140) ≤ nat (2 ^ 1020)) × (abs 𝟙 ≡ 𝟙) × (nat (2 ^ 140) ≤ nat (2 ^ 999))
 unfolding tests
 closed = (((tt, tt), ≤_antisymm _ _ tt tt), tt, tt, tt, tt, ≤_antisymm _ _ tt tt, tt)
 
 -- One operation on numbers of at most 2 ^ 60
-bounded : (q most : ℚ) → q ≤± most → most ≤ nat (2 ^ 60) → abs q ≤ nat (2 ^ 1020)
+bounded : (q most : ℚ) → q ≤± most → most ≤ nat (2 ^ 140) → abs q ≤ nat (2 ^ 1020)
 bounded q most h k = let (_, _, _, _, top, _, _) = closed in
     to_abs _ _ (lin (h & k & top) (reify atom) unfold follows in tt)
 
-product : (a b : Float) (most : ℚ) → Good a → Good b → val a * val b ≤± most → most ≤ nat (2 ^ 60)
+product : (a b : Float) (most : ℚ) → Good a → Good b → val a * val b ≤± most → most ≤ nat (2 ^ 140)
     → Computed (a *ᶠ b) (val a * val b) most
 product a b most A B h k = computed _ _ most h (mul_good a b A B (bounded _ _ h k))
 
@@ -102,14 +102,14 @@ mod _ (h l g m : Float) (it : Divided h l g m) where
   unfolding Y J
   sizes = let (_, _, _, _, _, one, _) = closed in sym (Ord.abs-mul ℚ_algebra y j) ∙ ap abs unit ∙ one
 
-  range : (1 // (2 ^ 27) ≤ X) × (X ≤ nat 4) × (1 // (2 ^ 27) ≤ Y) × (Y ≤ nat 4) × (𝟘 ≤ J)
+  range : (1 // (2 ^ 60) ≤ X) × (X ≤ nat 1000) × (1 // (2 ^ 60) ≤ Y) × (Y ≤ nat 1000) × (𝟘 ≤ J)
   unfolding X Y x y J
   range = (it.above.0, it.above.1, it.below.0, it.below.1, Ord.abs_nonneg ℚ_algebra j)
 
-  facts : ((1 // (2 ^ 27) ≤ X) × (X ≤ nat 4)) × ((1 // (2 ^ 27) ≤ Y) × (Y ≤ nat 4))
+  facts : ((1 // (2 ^ 60) ≤ X) × (X ≤ nat 1000)) × ((1 // (2 ^ 60) ≤ Y) × (Y ≤ nat 1000))
   facts = ((range.0, range.1), (range.2, range.3))
 
-  long : (1 // 4 ≤ J) × (J ≤ nat (2 ^ 27))
+  long : (1 // 1000 ≤ J) × (J ≤ nat (2 ^ 60))
   long =
       let (_, _, lo, hi, J₀) = range in
       (lin (sizes & hi ✕ J₀) (reify atom) unfold follows in tt,
@@ -118,7 +118,7 @@ mod _ (h l g m : Float) (it : Divided h l g m) where
   pub T : ℚ
   T = X * J
 
-  T_range : (1 // (2 ^ 29) ≤ T) × (T ≤ nat (2 ^ 29))
+  T_range : (1 // (2 ^ 70) ≤ T) × (T ≤ nat (2 ^ 70))
   unfolding T
   T_range =
       let (lo, hi, _, _, J₀) = range in
@@ -283,10 +283,10 @@ mod _ (h l g m : Float) (it : Divided h l g m) where
         to_abs _ _ (lin (second.1 & within_size (val q)) (reify atom) unfold follows in tt) in
       lin (joined & near & T_range) (reify atom) unfold follows in tt
 
-  q_most : abs (val q) ≤ nat (2 ^ 30)
+  q_most : abs (val q) ≤ nat (2 ^ 71)
   q_most = to_abs _ _ (lin (second.2 & T_range) (reify atom) unfold follows in tt)
 
-  mod _ (sine cosine whole : ℝ) (is : R.◌*◌ whole cosine ≡ sine) {e₁ e₂ : ℚ} (some : (𝟘 ≤ e₁) × (𝟘 ≤ e₂) × (e₁ + e₂ ≤ part * nat 113))
+  mod _ (sine cosine whole : ℝ) (is : R.◌*◌ whole cosine ≡ sine) {e₁ e₂ : ℚ} {s : ℚ} (some : (𝟘 ≤ e₁) × (𝟘 ≤ e₂) × (e₁ + e₂ ≤ part * s)) (few : (nat 8 ≤ s) × (s ≤ nat 113))
       (above : About sine (x + val l) (e₁ * X)) (below : About cosine (y + val m) (e₂ * Y)) where
     pub W : ℚ
     W = val q + val c
@@ -297,7 +297,7 @@ mod _ (h l g m : Float) (it : Divided h l g m) where
         lin (second.1 & times x_in j_in & r₇.2 & T_range) (reify atom) unfold follows in tt
 
     δ : ℚ
-    δ = part * nat 114 * X
+    δ = part * (s + 𝟙) * X
 
     gap : About (R.◌+◌ (R.◌*◌ (rat W) cosine) (R.neg sine)) 𝟘 δ
     unfolding W δ
@@ -305,23 +305,26 @@ mod _ (h l g m : Float) (it : Divided h l g m) where
         let (e₁₀, e₂₀, both) = some in
         moved (sum_of (scaled_by W_size below) (opposite above)) _ _
           (lin
-            (divides & multiple e₂ T_is & e₂₀ ✕ range.0 & e₁₀ ✕ range.0 & both ✕ range.0 & facts & small)
+            (divides & multiple e₂ T_is & e₂₀ ✕ range.0 & e₁₀ ✕ range.0 & both ✕ range.0 & facts & small & few₂)
             (reify atom) unfold follows in tt)
       where
         X₀ : 𝟘 ≤ X
         X₀ = lin range.0 (reify atom) unfold follows in tt
 
-        few : e₂ ≤ part * nat 113
-        few = lin some (reify atom) unfold follows in tt
+        one : e₂ ≤ part * s
+        one = lin some (reify atom) unfold follows in tt
 
-        small : (e₁ + e₂) * X ≤ part * nat 113 * X × e₂ * X ≤ part * nat 113 * X
-        small = (lin (some.2 ✕ X₀) (reify atom) unfold follows in tt, lin (few ✕ X₀) (reify atom) unfold follows in tt)
+        few₂ : s * X ≤ nat 113 * X
+        few₂ = lin (few.1 ✕ X₀) (reify atom) unfold follows in tt
+
+        small : (e₁ + e₂) * X ≤ part * s * X × e₂ * X ≤ part * s * X
+        small = (lin (some.2 ✕ X₀) (reify atom) unfold follows in tt, lin (one ✕ X₀) (reify atom) unfold follows in tt)
 
     side : (999 // 1000 + e₂) * Y ≤ 9999 // 10000 * Y
     side =
-        let few : e₂ ≤ 1 // (10 ^ 5) = lin some (reify atom) unfold follows in tt in
+        let tiny : e₂ ≤ 1 // (10 ^ 5) = lin (some & few) (reify atom) unfold follows in tt in
         let Y₀ : 𝟘 ≤ Y = lin range.2 (reify atom) unfold follows in tt in
-        lin (few ✕ Y₀ & Y₀) (reify atom) unfold follows in tt
+        lin (tiny ✕ Y₀ & Y₀) (reify atom) unfold follows in tt
 
     large : R.◌≤◌ (rat (999 // 1000 * Y)) (R.abs cosine)
     unfolding Y
@@ -344,28 +347,30 @@ mod _ (h l g m : Float) (it : Divided h l g m) where
     ]
 
     pub E : ℚ
-    E = part * nat 115 * T
+    E = part * (s + nat 2) * T
 
     pub tangent_near : About whole W E
     unfolding E δ
     tangent_near =
         let C = cosine in
         let d = R.◌-◌ (rat W) whole in
-        let same : R.◌≤±◌ (R.◌*◌ d C) (rat (part * nat 114 * X)) =
+        let same : R.◌≤±◌ (R.◌*◌ d C) (rat (part * (s + 𝟙) * X)) =
           S.lin (gap.is S.& S.of_≡ is) (reify atom) unfold S.follows in tt in
-        let size : R.◌≤◌ (R.abs (R.◌*◌ d C)) (rat (part * nat 114 * X)) =
+        let size : R.◌≤◌ (R.abs (R.◌*◌ d C)) (rat (part * (s + 𝟙) * X)) =
           Ord.abs-≤ ℝ_algebra _ _ same.1 (S.lin same.0 (reify atom) unfold S.follows in tt) in
         let positive : 𝟘 < 999 // 1000 * Y = λ h. lin (h & facts & T_is) (reify atom) unfold follows in tt in
         let some_cosine : R.◌≤◌ (R.abs C) R.𝟘 → ⊥ =
           λ h. positive (rat_reflects _ _ (S.lin (large S.& h) (reify atom) unfold S.follows in tt)) in
-        let E₀ : 𝟘 ≤ part * nat 115 * T = lin T_range (reify atom) unfold follows in tt in
-        let last : part * nat 114 * X ≤ part * nat 115 * T * (999 // 1000 * Y) =
-          lin (multiple (part * nat 115 * (999 // 1000)) T_is & facts) (reify atom) unfold follows in tt in
-        let bound : R.◌≤◌ (R.abs d) (rat (part * nat 115 * T)) =
+        let T₀ : 𝟘 ≤ T = lin T_range (reify atom) unfold follows in tt in
+        let X₀ : 𝟘 ≤ X = lin range.0 (reify atom) unfold follows in tt in
+        let E₀ : 𝟘 ≤ part * (s + nat 2) * T = lin (few.0 ✕ T₀ & T₀) (reify atom) unfold follows in tt in
+        let last : part * (s + 𝟙) * X ≤ part * (s + nat 2) * T * (999 // 1000 * Y) =
+          lin (multiple (part * (s + nat 2) * (999 // 1000)) T_is & facts & few.0 ✕ X₀ & few.1 ✕ X₀) (reify atom) unfold follows in tt in
+        let bound : R.◌≤◌ (R.abs d) (rat (part * (s + nat 2) * T)) =
           Ord.mul_cancel ℝ_algebra _ _ (R.abs C) some_cosine
             (S.lin
               (size S.& S.of_≡ (Ord.abs-mul ℝ_algebra d C) S.& rat_mono _ _ last
-                S.& S.of_≡ (rat-mul (part * nat 115 * T) (999 // 1000 * Y))
+                S.& S.of_≡ (rat-mul (part * (s + nat 2) * T) (999 // 1000 * Y))
                 S.& rat_mono _ _ E₀ S.✕ large)
               (reify atom) unfold S.follows in tt) in
         record {
@@ -374,19 +379,35 @@ mod _ (h l g m : Float) (it : Divided h l g m) where
                 unfold S.follows in tt;
         }
 
-    pub ratio_normal : IsNormal (part * nat 127) whole (quotient h l g m)
+    pub ratio_normal : (f : ℚ) → s + nat 3 ≤ 98 // 100 * f → IsNormal (part * f) whole (quotient h l g m)
     unfolding W E T q c inverse rest p t
-    ratio_normal =
+    ratio_normal f room =
         let (_, _, _, wide, _, _, top) = closed in
         let small : val c ≤± 1 // 1024 * abs (val q) =
           lin (r₇.2 & q_size & T_range) (reify atom) unfold follows in tt in
         let size : (1 // (2 ^ 99) ≤ abs (val q)) × (abs (val q) ≤ nat (2 ^ 999)) =
           (lin (q_size & T_range) (reify atom) unfold follows in tt, lin (q_most & top) (reify atom) unfold follows in tt) in
-        plain (part * nat 127) whole q c second.0 r₇.0
+        let T₀ : 𝟘 ≤ T = lin T_range (reify atom) unfold follows in tt in
+        let H : 𝟘 ≤ abs (val q) = lin size (reify atom) unfold follows in tt in
+        plain (part * f) whole q c second.0 r₇.0
           (lin (small & size) (reify atom) unfold follows in tt, lin (q_most & wide) (reify atom) unfold follows in tt)
-          (normalized (part * nat 127) q c second.0 r₇.0 tangent_near
-            ((size.0, size.1, small), lin tt (reify atom) unfold follows in tt,
-              lin (q_size & T_range) (reify atom) unfold follows in tt))
+          (normalized (part * f) q c second.0 r₇.0 tangent_near
+            ((size.0, size.1, small), lin (room & few) (reify atom) unfold follows in tt,
+              lin (q_size & T_range & few.0 ✕ T₀ & few.1 ✕ T₀ & room ✕ H & few.0 ✕ H & few.1 ✕ H & few.0 ✕ q_size & few.1 ✕ q_size) (reify atom) unfold follows in tt))
+
+-- With room for errors of s parts in 2 ^ 68 of the two pairs together, the error is f parts.
+pub divides_closely : (h l g m : Float)
+    → Divided h l g m
+    → (sine cosine whole : ℝ) → R.◌*◌ whole cosine ≡ sine → {e₁ e₂ : ℚ} → (s f : ℚ)
+    → (𝟘 ≤ e₁) × (𝟘 ≤ e₂) × (e₁ + e₂ ≤ part * s)
+    → (nat 8 ≤ s) × (s ≤ nat 113)
+    → s + nat 3 ≤ 98 // 100 * f
+    → About sine (val h + val l) (e₁ * abs (val h))
+    → About cosine (val g + val m) (e₂ * abs (val g))
+    → IsNormal (part * f) whole (quotient h l g m)
+unfolding x y X Y
+divides_closely h l g m it sine cosine whole is s f some few room above below =
+    ratio_normal h l g m it sine cosine whole is some few above below f room
 
 pub divides_well : (h l g m : Float)
     → Divided h l g m
@@ -395,6 +416,7 @@ pub divides_well : (h l g m : Float)
     → About sine (val h + val l) (e₁ * abs (val h))
     → About cosine (val g + val m) (e₂ * abs (val g))
     → IsNormal (part * nat 127) whole (quotient h l g m)
-unfolding x y X Y
 divides_well h l g m it sine cosine whole is some above below =
-    ratio_normal h l g m it sine cosine whole is some above below
+    divides_closely h l g m it sine cosine whole is (nat 113) (nat 127) some
+      (lin tt (reify atom) unfold follows in tt, lin tt (reify atom) unfold follows in tt)
+      (lin tt (reify atom) unfold follows in tt) above below

@@ -380,3 +380,61 @@ fn atanh_rare(x: f64) -> f64
     }
     x.atanh_nearest()
 }
+
+/// `1 + 129 2^-17`.
+const CLEAR_RATIO: Real = MaybeNan::new(f64::from_bits(0x3ff0_0408_0000_0000));
+
+/// `(h + l)/(g + m)` as a pair.
+#[total]
+#[inline]
+fn quotient(h: Real, l: Real, g: Real, m: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.quotient h l g m }
+{
+    let inverse = ONE / g;
+    let q = h * inverse;
+    let p = q * g;
+    let rest = ((h - p) - two_prod_err(q, g, p)) + (l - q * m);
+    fast_two_sum(q, rest * inverse)
+}
+
+/// The nearest `f64` to `ln(x) / ln(base)`, or `None` where the rounding test fails, and for the arguments
+/// that are not normal, not above 0, or 1.
+#[total]
+#[inline]
+pub fn fast_log(x: f64, base: f64) -> Option<f64>
+    ensures { specs.ratio.Finds x base result }
+{
+    let z = Real::new(x);
+    let b = Real::new(base);
+    if LEAST <= z && z <= MOST && z != ONE && LEAST <= b && b <= MOST && b != ONE {
+        let (h, l) = fast_ln(z.to_bits());
+        let (g, m) = fast_ln(b.to_bits());
+        let (h, l) = quotient(h, l, g, m);
+        if h + l * CLEAR_RATIO == h {
+            return Some(f64::from_bits(h.to_bits()));
+        }
+    }
+    None
+}
+
+/// The logarithm to any base.
+#[total]
+#[inline]
+pub fn log(x: f64, base: f64) -> f64
+    ensures { specs.ratio.AlmostLog x base result }
+{
+    if let Some(r) = fast_log(x, base) {
+        return r;
+    }
+    log_rare(x, base)
+}
+
+/// Rust decides these with `dd::div` and `accurate.rs`, which have no proof.
+#[total]
+#[cold]
+#[inline(never)]
+fn log_rare(x: f64, base: f64) -> f64
+    ensures { specs.ratio.AlmostLog x base result }
+{
+    fmath_exact_log::log_almost_nearest(x, base)
+}

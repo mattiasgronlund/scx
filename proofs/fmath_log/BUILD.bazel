@@ -4,5 +4,8 @@ rattle_library(
     name = "fmath_log",
     const_eval = True,
     visibility = ["//visibility:public"],
-    deps = ["//fmath_shared"],
+    deps = [
+        "//fmath_exact_log",
+        "//fmath_shared",
+    ],
 )

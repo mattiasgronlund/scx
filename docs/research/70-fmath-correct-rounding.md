@@ -172,6 +172,13 @@ above 0. A copy in Rattle is proved, with `ln` (`proofs/fmath_log`). The text ab
   term is below `2^-106`, and `|ln(s)|` is above `1/600`, so the same test holds. It is proved in the same
   crate. The path takes `|x|` from `2^-7` to `2^1000`. Below that, the series of `ln_1p_dd` is faster, and
   `ln_1p_rare` has it.
+- **`log`** (12-26) divides the pair of `fast_ln` for `x` by that for the base, with the `quotient` of
+  `tan`. The two logarithms are within `2^-66` each, and the result is within `2^-64.5`. The rounding test
+  has the factor `1 + 129 2^-17`, which allows `2^-64`. It fails for 1 of 1,020 random inputs (19,599 of
+  20,000,000). The path takes normal arguments above 0 that are not 1. `fast_log` is proved in the same
+  crate. `log_rare` has the old code, and the row of §4.2a holds for it. Rattle's copy does not have that
+  code. Its `log_rare` finds the result by comparisons of powers of the base with `x`, up to 4,096 bits. This
+  search (`proofs/fmath_exact_log`) is proved too, but for a quotient within a part in `2^1000` of a tie.
 - **`asinh`, `acosh`, `atanh`** (12-26, `hyper_inverse.rs`) take one logarithm of a pair `s + e` in the
   same way. All three are proved in the same crate. The rows of §4.2a now hold for their `*_rare` functions.
   - `asinh a` and `acosh a` are `ln(a + sqrt(W))` with `W = a^2 + 1` or `a^2 - 1`. The root is `r + c`, where

@@ -11,6 +11,7 @@ mod Roots
 mod Ratio
 mod Area
 mod Plus
+mod Base
 pub mod AreaGoals
 from Rattle.fmath_shared.specs.Lookup use in_table, masked_part, masked_word
 from Rattle.fmath_log.crate.proofs.Top use decided, is_ln, ln_estimate, log10_estimate, log2_estimate, of_nan
@@ -18,6 +19,7 @@ use Rattle.core.specs.Numbers.Elementary.Functions as Functions
 use Rattle.fmath_log.specs.Model as M
 from Rattle.fmath_log.specs.Estimate use IsLn
 from Rattle.fmath_log.specs.Tables use ln_parts
+from Rattle.fmath_shared.specs.Ratio use AlmostLog, Finds, NearestLog, nearest_is_almost
 from Prim.Native.Nat use ◌%◌, ◌+◌, ◌/◌, ◌^◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.fmath_log.crate.proofs.Plus use below_nan, own_word, plus_answer, sum_finite
@@ -26,6 +28,8 @@ from RattleFloats.Ieee use canonicalize
 pub from Rattle.fmath_log.crate.proofs.AreaGoals use
     of_root-returns, asinh-returns-then-h-h, acosh-returns-then-h-h, atanh-returns-then-h-h,
     acosh_rare-returns-then-x-lt, atanh_rare-returns-then-x-lt, atanh_rare-returns-then-x-gt
+from Rattle.fmath_log.crate.proofs.Base use log_answer
+from Rattle.fmath_log.crate.needs use fast_log-returns-then-h-h-goal, log-returns-in-Some-goal
 from Rattle.fmath_log.crate.needs use
     fast_ln-returns-goal, fast_ln-returns-clause-near-goal, ln-returns-goal, ln-returns-then-h-h-goal,
     ln_rare-returns-goal, ln_rare-returns-then-is_nan-goal, log2-returns-goal,
@@ -131,3 +135,22 @@ ln_1p-returns-then-h-h known =
 
 pub ln_1p_rare-returns-then-x-lt {𝓁} : ln_1p_rare-returns-then-x-lt-goal {𝓁}
 ln_1p_rare-returns-then-x-lt known = below_nan known.args.x _ known.if-x-lt.is refl
+
+pub fast_log-returns-then-h-h {𝓁} : fast_log-returns-then-h-h-goal {𝓁}
+fast_log-returns-then-h-h known =
+    subst (NearestLog known.args.x known.args.base) (sym known.from_bits.ensures.value)
+      (log_answer known.args.x known.args.base known.new-z.result known.new-b.result known.quotient-h.result
+        known.to_bits.result known.to_bits-then-b-ONE.result known.to_bits-then-h-h.result
+        (sym known.new-z.ensures.value, sym known.new-b.ensures.value)
+        (known.new-z.range.0, known.new-b.range.0)
+        (known.if-LEAST-z.is, known.if-z-MOST.is, known.if-z-ONE.is)
+        (known.if-LEAST-b.is, known.if-b-MOST.is, known.if-b-ONE.is)
+        (known.to_bits.range, known.to_bits.ensures.value)
+        (known.to_bits-then-b-ONE.range, known.to_bits-then-b-ONE.ensures.value)
+        (rw (known.quotient-h.ensures.value, known.fast_ln-h.ensures.value, known.fast_ln-g.ensures.value) refl)
+        known.if-h-h.is known.to_bits-then-h-h.ensures.value)
+
+pub log-returns-in-Some {𝓁} : log-returns-in-Some-goal {𝓁}
+log-returns-in-Some known =
+    nearest_is_almost known.args.x known.args.base known.in-Some.field-0
+      (subst (Finds known.args.x known.args.base) known.in-Some.is known.fast_log.ensures.value)

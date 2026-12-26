@@ -237,8 +237,8 @@ divided : {e₁ e₂ : ℚ} {v w : ℝ} {a b : Float × Float}
     → Divided a.0 a.1 b.0 b.1
 divided small one large it = record {
   good = (it.0.good, it.1.good);
-  above = (large.0, not_large small.0 one.0 it.0);
-  below = (large.1, not_large small.1 one.1 it.1);
+  above = (lin large.0 (reify atom) unfold follows in tt, lin (not_large small.0 one.0 it.0) (reify atom) unfold follows in tt);
+  below = (lin large.1 (reify atom) unfold follows in tt, lin (not_large small.1 one.1 it.1) (reify atom) unfold follows in tt);
   low = (lin it.0.low (reify atom) unfold follows in tt, lin it.1.low (reify atom) unfold follows in tt);
 }
 

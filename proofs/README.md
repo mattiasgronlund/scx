@@ -4,15 +4,18 @@
 [Rattle](https://github.com/anthropics/rattle) with a proof, and a script that keeps the two texts the same.
 
 **What is proved:** for all `f64` arguments, the Rattle function returns the double nearest to the true
-value, ties to even. It ends, and it has no panic and no overflow. `sin`, `cos`, `sin_cos`, `tan` and `powf`
-have one limit: if the true value is within a part in `2^1000` of a tie, the double on the other side of the tie is
-permitted too. `powi` has the same limit where `|n|` is more than 17; for the other `n` the proof shows
+value, ties to even. It ends, and it has no panic and no overflow. `sin`, `cos`, `sin_cos`, `tan`, `log` and
+`powf` have one limit: if the true value is within a part in `2^1000` of a tie, the double on the other side of the
+tie is permitted too. `powi` has the same limit where `|n|` is more than 17; for the other `n` the proof shows
 that no power is so near a tie. Rattle proves no more for its own functions, which the rare paths call.
 
 `sind`, `cosd` and `sincosd` are proved in part. The copy has `fast_sind` and `fast_cosd`, which return an
 `Option`. For all arguments, a result that they return is the double nearest to the sine or the cosine of
 that number of degrees, and a zero has the correct sign. The copy has no function for the arguments where
 they return `None`.
+
+The true value of `log(x, base)` is `ln(x) / ln(base)`. If one of the two logarithms is 0, an infinity or a
+NaN, the promise is the quotient that IEEE 754 gives.
 
 | Function | Folder | Proved in the Rust form |
 |---|---|---|
@@ -21,6 +24,7 @@ they return `None`.
 | `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1` | `fmath_exp/` | the fast paths, with that of `exp`; the rare paths call Rattle's own proved `sinh_nearest` and so on |
 | `cbrt`, `hypot` | `fmath_root/` | all of both, with the exact searches of `fmath/exact_root.rs` |
 | `ln`, `log2`, `log10`, `ln_1p` | `fmath_log/` | the fast paths; the rare paths call Rattle's own proved `ln_nearest` and so on |
+| `log` | `fmath_log/` | the fast path, with that of `ln`; the rare path calls the proved search of `fmath_exact_log/`, which Rust does not have |
 | `asinh`, `acosh`, `atanh` | `fmath_log/` | the fast paths, with that of `ln`; the rare paths call Rattle's own proved `asinh_nearest` and so on |
 | `atan`, `atan2`, `asin`, `acos` | `fmath_angle/` | the fast paths; the rare paths call Rattle's own proved `atan_nearest` and so on |
 | `sin`, `cos`, `sin_cos`, `tan` | `fmath_trig/` | the fast paths; the rare paths call Rattle's own `sin_almost_nearest` and so on |
@@ -35,6 +39,7 @@ they return `None`.
 | `check.sh` | runs `compare.py` and then checks the proofs; it needs Rattle, and CI does not run it |
 | `gen_tables.py` | writes `src/tables.rt` and `specs/Tables.antt` of `fmath_exp`, `fmath_log`, `fmath_angle` and `fmath_trig` from the Rust tables |
 | `fmath_shared/` | lemmas that more than one proof uses; it has no code |
+| `fmath_exact_log/` | `log` by an exact search, for the rare path of `log`. Most files are parts of Rattle's `core`, which does not export them |
 | `fmath_*/src/` | the copy of the code |
 | `fmath_*/specs/` | what each function promises |
 | `fmath_*/proofs/` | the proofs; `Lib.antt` lists them |
@@ -71,12 +76,12 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
 - **`two_prod_err` without an FMA**, which wasm32 uses.
 - **The rare paths of `sind`, `cosd` and `sincosd`.** They have no copy in Rattle, which has no function of
   an angle in degrees to call. About 1 call in 130 takes them, and so does each argument above `2^17`.
-- **The other function of `fmath`:** `log`.
+- **The rare path of `log` in Rust.** `log_rare` also decides all special values.
 
 Tests cover these parts.
 
 ## Source
 
-A proof file that has parts of Rattle (Apache-2.0, Copyright 2026 Anthropic PBC) says so in its first lines.
+A file that has parts of Rattle (Apache-2.0, Copyright 2026 Anthropic PBC) says so in its first lines.
 `fmath_root/proofs/Diagonal.antt` also has the notice of CORE-MATH (MIT). The other files were written for
 solidcorex, Apache-2.0.

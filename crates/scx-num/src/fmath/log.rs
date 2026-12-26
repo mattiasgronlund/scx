@@ -18,6 +18,7 @@ use super::ln_table::LN_PARTS;
 use super::tables::{
     INV_LN2, INV_LN10, LN_FOLD, LN_TAB, LN2_HI42, LN2_LO42, LOG10_2_HI42, LOG10_2_LO42,
 };
+use super::wave::quotient;
 use crate::eft::{fast_two_sum, two_prod, two_prod_err, two_sum};
 
 /// `ln(x) = e ln(2) + lm` for a finite positive `x`, as `(e, lm)` with `lm` a
@@ -374,8 +375,49 @@ fn ln_1p_rare(x: f64) -> f64 {
     dd::round_or(h, l, LN_1P_ERR, || accurate::ln_1p(x))
 }
 
-/// `ln(x) / ln(base)`, rounded once.
+/// `1 + 129 2^-17`: the factor of the low part in the rounding test of [`fast_log`]. It allows an
+/// error of `2^-64` of the result.
+const CLEAR_RATIO: f64 = f64::from_bits(0x3ff0_0408_0000_0000);
+
+/// `ln(x) / ln(base)`, rounded once, for a normal `x` and a normal `base` above 0 that are not
+/// 1, or `None` where the rounding test fails, 1 time in 1,000. Each logarithm is within `2^-66`
+/// and the quotient within `2^-64.6`, relative.
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the comparisons stay as in the copy that is proved"
+)]
+fn fast_log(x: f64, base: f64) -> Option<f64> {
+    if f64::MIN_POSITIVE <= x
+        && x <= f64::MAX
+        && x != ONE
+        && f64::MIN_POSITIVE <= base
+        && base <= f64::MAX
+        && base != ONE
+    {
+        let (h, l) = fast_ln(x.to_bits());
+        let (g, m) = fast_ln(base.to_bits());
+        let (h, l) = quotient(h, l, g, m);
+        if h + l * CLEAR_RATIO == h {
+            return Some(h);
+        }
+    }
+    None
+}
+
+/// The logarithm to any base, correctly rounded: [`fast_log`], else [`log_rare`].
+#[inline]
 pub(super) fn log(x: f64, base: f64) -> f64 {
+    if let Some(r) = fast_log(x, base) {
+        return r;
+    }
+    log_rare(x, base)
+}
+
+/// [`log`] where its rounding test fails, and for the arguments that [`fast_log`] does not take.
+#[cold]
+#[inline(never)]
+fn log_rare(x: f64, base: f64) -> f64 {
     /// Twice the quotient's relative error: `2^-66.4` for each logarithm, `2^-65.4` for both.
     const ERR: f64 = 5.421010862427522e-20; // 2^-64
     let ordinary = |v: f64| special(v).is_none() && v != 1.0;
@@ -459,6 +501,93 @@ mod tests {
         assert_eq!(ln(1.0).to_bits(), 0);
         assert_eq!(ln(0.0), f64::NEG_INFINITY);
         assert_eq!(ln(-1.0).to_bits(), f64::NAN.to_bits());
+    }
+
+    /// `log` against the path that it had alone before, and that against `accurate::log`.
+    fn run_base(n: u64) {
+        let check = |x: f64, base: f64| {
+            let (got, want) = (log(x, base), log_rare(x, base));
+            assert_eq!(got.to_bits(), want.to_bits(), "log({x:e}, {base:e})");
+        };
+        let mut failed = 0;
+        let mut r = Rng::new(0x2195_01e6);
+        for i in 0..n {
+            let most = if i % 2 == 0 { 1022.0 } else { 4.0 };
+            let x = log_uniform(&mut r, -most, most).abs();
+            let base = log_uniform(&mut r, -most, most).abs();
+            let near_one = 1.0 + log_uniform(&mut r, -53.0, -4.0);
+            let near_one_too = 1.0 + log_uniform(&mut r, -53.0, -4.0);
+            check(x, base);
+            check(near_one, base);
+            check(x, near_one);
+            check(near_one, near_one_too);
+            for b in [2.0, 3.0, 10.0, 0.5] {
+                check(x, b);
+            }
+            if x != 1.0 && base != 1.0 {
+                failed += u64::from(fast_log(x, base).is_none());
+                if i % 50 == 0 {
+                    let want = accurate::log(x, base);
+                    assert_eq!(
+                        log(x, base).to_bits(),
+                        want.to_bits(),
+                        "log({x:e}, {base:e})"
+                    );
+                }
+            }
+        }
+        println!("log: the rounding test failed for {failed} of {n}");
+        assert!(failed < n / 500 + 10);
+        // The exact results, and the doubles beside them.
+        for root in [2.0, 3.0, 5.0, 10.0] {
+            let power = |k: i32| (0..k).fold(1.0, |p, _| p * root);
+            for (j, k) in (1..=8).flat_map(|j| (1..=15).map(move |k| (j, k))) {
+                let (x, base) = (power(k), power(j));
+                assert_eq!(
+                    log(x, base),
+                    f64::from(k) / f64::from(j),
+                    "log({x}, {base})"
+                );
+                (-3..=3).for_each(|i| check(ulps(x, i), base));
+                (-3..=3).for_each(|i| check(x, ulps(base, i)));
+            }
+        }
+        assert_eq!(log(0.125, 4.0), -1.5);
+        // The ends of the range of the fast path, and what lies outside it.
+        let ends = [
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            1.0,
+            2.0,
+            f64::from_bits(1),
+            0.0,
+            -0.0,
+            -1.0,
+        ];
+        let others = [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN];
+        let all = || ends.into_iter().chain(others);
+        for (x, base) in all().flat_map(|x| all().map(move |base| (x, base))) {
+            check(x, base);
+            for i in -3..=3 {
+                if x.abs() > 0.0 {
+                    check(ulps(x, i), base);
+                }
+                if base.abs() > 0.0 {
+                    check(x, ulps(base, i));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fast_path_changes_no_bit_of_log() {
+        run_base(count(5_000));
+    }
+
+    #[test]
+    #[ignore = "minutes; for release builds"]
+    fn fast_path_changes_no_bit_of_log_long() {
+        run_base(count(20_000_000));
     }
 
     #[test]

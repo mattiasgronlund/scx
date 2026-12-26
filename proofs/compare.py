@@ -497,17 +497,17 @@ def wrappers(ts, i):  # rule 1
     return None
 
 
-def same_value(f):  # rule 1, `let z = Real::new(x);`
+def same_value(f):  # rule 1, `let z = Real::new(x);`, in the first lines
     ts = f.body
-    if ts[:1] != [word("let")] or not starts(ts, 2, "= Real::new(") or not starts(ts, 8, ");"):
-        return ts
-    z, x, rest = ts[1], ts[7], ts[10:]
-    if z[0] != "id" or x not in [p for p, _ in f.params]:
-        raise Differs(f"`{show(ts[:10])}` is not understood")
-    for i, t in enumerate(rest):  # A second binding of either name can change its value.
-        if t == word("let") and {z, x} & set(rest[i : find(rest, (P["="],), i)]):
-            raise Differs(f"`{f.name}` binds `{z[1]}` or `{x[1]}` again")
-    return [x if t == z else t for t in rest]
+    while ts[:1] == [word("let")] and starts(ts, 2, "= Real::new(") and starts(ts, 8, ");"):
+        z, x, rest = ts[1], ts[7], ts[10:]
+        if z[0] != "id" or x not in [p for p, _ in f.params]:
+            raise Differs(f"`{show(ts[:10])}` is not understood")
+        for i, t in enumerate(rest):  # A second binding of either name can change its value.
+            if t == word("let") and {z, x} & set(rest[i : find(rest, (P["="],), i)]):
+                raise Differs(f"`{f.name}` binds `{z[1]}` or `{x[1]}` again")
+        ts = [x if t == z else t for t in rest]
+    return ts
 
 
 def has_words(unit, name):

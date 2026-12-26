@@ -355,8 +355,8 @@ mod _ (z h l : Float) (e : ℤ) (n : ℕ) (it : Found z h l e n) where
         let two : exp (rat {R = ℝ} (val z)) ≡ exp (R.◌+◌ (rat y) (rat y)) = ap exp (ap (rat {R = ℝ}) twice ∙ rat-add y y) in
         let D : Divided over.0 over.1 under.0 under.1 = record {
           good = (top.0.good, bottom.0.good);
-          above = (lin top.1 (reify atom) unfold follows in tt, top.2);
-          below = (lin bottom.1 (reify atom) unfold follows in tt, bottom.2);
+          above = (lin top.1 (reify atom) unfold follows in tt, lin top.2 (reify atom) unfold follows in tt);
+          below = (lin bottom.1 (reify atom) unfold follows in tt, lin bottom.2 (reify atom) unfold follows in tt);
           low = (lin top.0.low (reify atom) unfold follows in tt, lin bottom.0.low (reify atom) unfold follows in tt);
         } in
         let is =
