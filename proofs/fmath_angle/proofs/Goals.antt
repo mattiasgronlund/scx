@@ -1,4 +1,4 @@
--- The goals of `turned`, `atan`, `atan2` and their slow paths.
+-- The goals of `turned`, `atan`, `atan2`, `asin`, `acos` and their slow paths.
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.fmath_angle.crate.needs {𝓁} as needs
@@ -6,51 +6,50 @@ use Prim.Native.Nat as N
 from Prim.Native.Nat use ℕ, ◌%◌
 use Rattle.fmath_angle.specs.Model as M
 from Rattle.fmath_angle.specs.Tables use atan_parts
-from Rattle.core.specs.Numbers.Elementary use Nearest64, atan, atan2
+from Rattle.core.specs.Numbers.Elementary use Nearest64, acos, asin, atan, atan2
 use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops
-from Rattle.fmath_angle.crate.proofs.Ratio use quotient
-from Rattle.fmath_angle.crate.proofs.Turned use placed
+from Rattle.fmath_angle.crate.proofs.Ratio use is_ratio, loose, quoted, quotient
+from Rattle.fmath_angle.crate.proofs.Turned use place_of
 from Rattle.fmath_shared.specs.Lookup use in_table, masked_part, own_bits
 from Rattle.fmath_angle.crate.proofs.Points use
     all_angles, all_points, flat_atan, flat_fits, flattest, greater, lesser, longest, shortest, sign_of, steep_atan,
     steep_fits, sum_of, turn_of
-from Rattle.fmath_angle.crate.proofs.Quadrants use zeros
+from Rattle.fmath_angle.crate.proofs.Quadrants use minus, quarter, zeros
+from Rattle.fmath_angle.crate.proofs.Halves use
+    all_cosines, all_sines, flat_ratio, is_sine, is_sine', own_form, sine_sum, small_cosine, steep_ratio
 from Rattle.fmath_shared.specs.Signs use back, size
-from RattleFloats.Ieee use canonicalize, is_sign_negative, with_sign
+from RattleFloats.Ieee use Float, canonicalize, is_sign_negative, with_sign
 from RattleFloats.Value use IsFinite
 from RattleIeee.Compare use eq, le, lt
 from std.Bool use false, true
 from std.Logic use inl, inr
 from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
 
-pub turned-in_bounds-value : needs.turned-in_bounds-value-goal
-turned-in_bounds-value it =
-    let n = it.args.n in
-    let d = it.args.d in
-    let at = placed n d (quotient n d it.requires) in
-    let same : it.shifted.result ≡ Ops.◌+◌ (M.ratio n d).0 M.shift =
-      it.shifted.is ∙ ap (λ r. Ops.◌+◌ r.0 M.shift) it.ratio-q.ensures.value in
-    let bits = own_bits _ it.to_bits.result at.shifted.0 it.to_bits.range (it.to_bits.ensures.value ∙ same) in
+pub turned-placed-requires : needs.turned-placed-requires-goal
+turned-placed-requires it =
+    subst (λ r. M.IsRatio r.0) (sym it.ratio-q.ensures.value)
+      (is_ratio (quoted (quotient it.args.n it.args.d (loose it.requires)) it.requires))
+
+pub placed-in_bounds-value : needs.placed-in_bounds-value-goal
+placed-in_bounds-value it =
+    let at = place_of it.requires in
+    let bits = own_bits _ it.to_bits.result at.shifted.0 it.to_bits.range (it.to_bits.ensures.value ∙ it.shifted.is) in
     subst (λ k. N.◌<◌ k 65) (sym (masked_part it.to_bits.result ∙ ap (λ b. b % 128) bits)) at.part
 
-pub turned-returns : needs.turned-returns-goal
-turned-returns it =
-    let n = it.args.n in
-    let d = it.args.d in
-    let at = placed n d (quotient n d it.requires) in
-    let ratio = it.ratio-q.ensures.value in
-    let same : it.shifted.result ≡ Ops.◌+◌ (M.ratio n d).0 M.shift =
-      it.shifted.is ∙ ap (λ r. Ops.◌+◌ r.0 M.shift) ratio in
-    let bits = own_bits _ it.to_bits.result at.shifted.0 it.to_bits.range (it.to_bits.ensures.value ∙ same) in
+pub placed-returns : needs.placed-returns-goal
+placed-returns it =
+    let q = it.args.q in
+    let at = place_of it.requires in
+    let bits = own_bits _ it.to_bits.result at.shifted.0 it.to_bits.range (it.to_bits.ensures.value ∙ it.shifted.is) in
     let part = masked_part it.to_bits.result ∙ ap (λ b. b % 128) bits in
     let row = it.row-ah.ensures.value in
-    let mark : it.c.result ≡ M.mark (M.ratio n d).0 = it.c.is ∙ ap (λ s. Ops.◌-◌ s M.shift) same in
+    let mark : it.c.result ≡ M.mark q = it.c.is ∙ ap (λ s. Ops.◌-◌ s M.shift) it.shifted.is in
     let ah = ap (λ r. r.0) row ∙ in_table atan_parts _ 0 _ _ _ part it.element-value.is it.element-value-2.is in
     let al = ap (λ r. r.1) row ∙ in_table atan_parts _ 1 _ _ _ part it.element-value.is it.element-value-3.is in
     let gh = ap (λ r. r.2) row ∙ in_table atan_parts _ 2 _ _ _ part it.element-value.is it.element-value-4.is in
     let gl = ap (λ r. r.3) row ∙ in_table atan_parts _ 3 _ _ _ part it.element-value.is it.element-value-5.is in
     rw (it.fast_two_sum.ensures.value, it.fast_two_sum-h-2.ensures.value, it.fast_two_sum-h.ensures.value, it.small.is,
-      it.beyond.ensures.value, it.yl.is, it.two_prod_err.ensures.value, it.y.is, it.off.is, mark, ratio, ah, al, gh, gl)
+      it.beyond.ensures.value, it.yl.is, it.two_prod_err.ensures.value, it.y.is, it.off.is, mark, ah, al, gh, gl)
       refl
 
 -- ---- `atan`
@@ -175,3 +174,96 @@ atan2-returns-then-h-h it =
           (ap canonicalize it.from_bits.ensures.value ∙ it.to_bits.ensures.value ∙ it.copysign.ensures.value
             ∙ ap (λ p. canonicalize (with_sign (is_sign_negative y) p)) h)))
       near
+
+-- ---- `asin`
+pub asin-placed-h-requires : needs.asin-placed-h-requires-goal
+asin-placed-h-requires it =
+    let is = it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value in
+    subst (λ r. M.IsRatio r.0) (sym it.flat-q.ensures.value)
+      (flat_ratio _ (is_sine' it.args.x it.abs-a.result is it.abs-a.range.0 it.if-a-ONE.is it.if-TINY-a.is)
+        it.if-a-DIAGONAL.is)
+
+pub asin-placed-h-else-a-DIAGONAL-requires : needs.asin-placed-h-else-a-DIAGONAL-requires-goal
+asin-placed-h-else-a-DIAGONAL-requires it =
+    let is = it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value in
+    subst (λ r. M.IsRatio r.0) (sym it.steep-q.ensures.value)
+      (steep_ratio _ (is_sine' it.args.x it.abs-a.result is it.abs-a.range.0 it.if-a-ONE.is it.if-TINY-a.is)
+        it.if-a-DIAGONAL.is)
+
+pub asin-returns-then-h-h : needs.asin-returns-then-h-h-goal
+asin-returns-then-h-h it =
+    let x = it.args.x in
+    let a = it.abs-a.result in
+    let is : a ≡ size x = it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value in
+    let h = it.if-a-DIAGONAL.value-field-0 in
+    let l = it.if-a-DIAGONAL.value-field-1 in
+    let Answer = λ (p : Float). IsFinite p × Nearest64 (asin x) (with_sign (is_sign_negative x) p) in
+    let answer : IsFinite h × Nearest64 (asin x) (with_sign (is_sign_negative x) h) =
+      elim it.if-a-DIAGONAL.branch [
+        | inl way ↦
+            let sum : way.placed-h.result ≡ sine_sum true a =
+              way.placed-h.ensures.value ∙ ap (λ r. M.placed r.0 r.1 zeros zeros M.one) way.flat-q.ensures.value in
+            let high = way.value-field-0-is ∙ ap (λ p. p.0) sum in
+            let low = way.value-field-1-is ∙ ap (λ p. p.1) sum in
+            let test = subst₂ (λ p q. eq (Ops.◌+◌ p (Ops.◌*◌ q M.clear)) p ≡ true) high low it.if-h-h.is in
+            subst Answer (sym high)
+              (all_sines true x a is it.abs-a.range.0 it.if-a-ONE.is it.if-TINY-a.is way.if-a-DIAGONAL.is test)
+        | inr way ↦
+            let sum : way.placed-h-else-a-DIAGONAL.result ≡ sine_sum false a =
+              way.placed-h-else-a-DIAGONAL.ensures.value
+              ∙ ap (λ r. M.placed r.0 r.1 quarter.0 quarter.1 minus) way.steep-q.ensures.value in
+            let high = way.value-field-0-is ∙ ap (λ p. p.0) sum in
+            let low = way.value-field-1-is ∙ ap (λ p. p.1) sum in
+            let test = subst₂ (λ p q. eq (Ops.◌+◌ p (Ops.◌*◌ q M.clear)) p ≡ true) high low it.if-h-h.is in
+            subst Answer (sym high)
+              (all_sines false x a is it.abs-a.range.0 it.if-a-ONE.is it.if-TINY-a.is way.if-a-DIAGONAL.is test)
+      ] in
+    subst (Nearest64 (asin x))
+      (sym
+        (back (is_sign_negative x) h _ answer.0
+          (ap canonicalize it.from_bits.ensures.value ∙ it.to_bits.ensures.value ∙ it.copysign.ensures.value)))
+      answer.1
+
+-- ---- `acos`
+pub obtuse_or_acute-placed-requires : needs.obtuse_or_acute-placed-requires-goal
+obtuse_or_acute-placed-requires it =
+    subst (λ r. M.IsRatio r.0) (sym it.flat-q.ensures.value) (flat_ratio _ it.requires it.if-a-DIAGONAL.is)
+
+pub obtuse_or_acute-placed-else-a-DIAGONAL-requires : needs.obtuse_or_acute-placed-else-a-DIAGONAL-requires-goal
+obtuse_or_acute-placed-else-a-DIAGONAL-requires it =
+    subst (λ r. M.IsRatio r.0) (sym it.steep-q.ensures.value) (steep_ratio _ it.requires it.if-a-DIAGONAL.is)
+
+pub acos-obtuse_or_acute-h-requires : needs.acos-obtuse_or_acute-h-requires-goal
+acos-obtuse_or_acute-h-requires it =
+    is_sine it.args.x it.abs-a.result (it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value)
+      it.abs-a.range.0 it.if-a-ONE.is it.if-a-TINY.is
+
+pub acos-returns-then-h-h : needs.acos-returns-then-h-h-goal
+acos-returns-then-h-h it =
+    let x = it.args.x in
+    let a = it.abs-a.result in
+    let is : a ≡ size x = it.abs-a.ensures.value ∙ ap (with_sign false) it.new.ensures.value in
+    let h = it.if-a-TINY.value-field-0 in
+    let Answer = λ (p : Float). (IsFinite p × (with_sign false p ≡ p)) × Nearest64 (acos x) p in
+    let answer : (IsFinite h × (with_sign false h ≡ h)) × Nearest64 (acos x) h = elim it.if-a-TINY.branch [
+      | inl way ↦
+          let sum = way.before_quarter-h.ensures.value ∙ ap M.before_quarter way.new-then-a-TINY.ensures.value in
+          let high = way.value-field-0-is ∙ ap (λ p. p.0) sum in
+          let low = way.value-field-1-is ∙ ap (λ p. p.1) sum in
+          let test = subst₂ (λ p q. eq (Ops.◌+◌ p (Ops.◌*◌ q M.clear)) p ≡ true) high low it.if-h-h.is in
+          subst Answer (sym high)
+            (small_cosine x a is it.abs-a.range.0 it.ranges.x.0 it.if-a-ONE.is way.if-a-TINY.is test)
+      | inr way ↦
+          let sum = way.obtuse_or_acute-h.ensures.value in
+          let high = way.value-field-0-is ∙ ap (λ p. p.0) sum in
+          let low = way.value-field-1-is ∙ ap (λ p. p.1) sum in
+          let test = subst₂ (λ p q. eq (Ops.◌+◌ p (Ops.◌*◌ q M.clear)) p ≡ true) high low it.if-h-h.is in
+          subst Answer (sym high)
+            (all_cosines x a is it.abs-a.range.0 it.if-a-ONE.is way.if-a-TINY.is test)
+    ] in
+    let own = answer.0.1 in
+    let same =
+      back false h _ answer.0.0
+        (ap canonicalize it.from_bits.ensures.value ∙ it.to_bits.ensures.value 
+          ∙ sym (own_form h answer.0.0) ∙ ap canonicalize (sym own)) in
+    subst (Nearest64 (acos x)) (sym (same ∙ own)) answer.1

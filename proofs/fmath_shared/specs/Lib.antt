@@ -20,3 +20,4 @@ pub mod ArcOfPoints
 pub mod Mirror
 pub mod Signs
 pub mod Lookup
+pub mod Root

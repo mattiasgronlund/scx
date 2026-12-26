@@ -136,8 +136,8 @@ cube_poly =
 abbrev cube_code : List Step
 cube_code =
     (mul 0 0 λ v. mul 0 v λ w. lit 0x3fd5555555555555 λ a. lit 0x3fc999999999999a λ b. lit 0x3fc2492492492492 λ c.
-        lit 0x3fbc71c71c71c71c λ d. mul v d λ e. sub c e λ f. mul v f λ g. sub b g λ h. mul v h λ i. sub a i λ j.
-          mul w j λ _. done)
+        lit 0x3fbc71c71c71c71c λ d. mul v b λ e. sub a e λ f. mul v v λ g. mul v d λ h. sub c h λ i. mul g i λ j.
+          add f j λ k. mul w k λ _. done)
       1
 
 cube_passes : T (
@@ -146,7 +146,7 @@ cube_passes : T (
       [ sized (1 // 1) once ]
       [ var 0 ]
       cube_code
-      [ claim (var 13) cube_poly (2 // (2 ^ 53)) [ (3, 0) ], claim (var 13) (P.lit 0 1) (34 // 100) [ (3, 0) ] ])
+      [ claim (var 14) cube_poly (2 // (2 ^ 53)) [ (3, 0) ], claim (var 14) (P.lit 0 1) (34 // 100) [ (3, 0) ] ])
 unfolding tests
 cube_passes = tt
 
@@ -166,6 +166,6 @@ cube_near u a U A h =
         ((U, refl), tt) tt in
     let (first, (second, _)) = holds in
     let (p, q) = sides _ _ first in
-    (good_at (run cube_code [ u ]) 13 good,
+    (good_at (run cube_code [ u ]) 14 good,
       sized_by _ _ (lin p (reify atom) unfold follows in tt, lin q (reify atom) unfold follows in tt),
       alone _ _ (lin second (reify atom) unfold follows in tt))

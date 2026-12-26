@@ -30,7 +30,7 @@ pub record Low (off rest gh gl : Float) (t a : ℚ) : Type 0 where
   pub good : Good (Ops.◌*◌ off gh) × Good (M.trailing off rest gh gl)
   pub first : abs (val (Ops.◌*◌ off gh) - val off * val gh) ≤ 1049625 // (2 ^ 73) * a
   pub size : abs (val (Ops.◌*◌ off gh)) ≤ a
-  pub low : abs (val (M.trailing off rest gh gl)) ≤ 37 // (2 ^ 56) * t
+  pub low : abs (val (M.trailing off rest gh gl)) ≤ 60 // (2 ^ 56) * t
   pub sum :
       abs (
         val (Ops.◌*◌ off gh) + val (M.trailing off rest gh gl)
@@ -42,7 +42,7 @@ pub low_part : (off rest gh gl : Float) (t a : ℚ)
     → (1 // (2 ^ 61) ≤ t) × (t ≤ 𝟙)
     → (a ≤ 102 // 100 * t) × (a ≤ 1 // 127) × (t ≤ nat 200 * a)
     → abs (val off) ≤ 999 // 1000 * a
-    → abs (val rest) ≤ 19 // (2 ^ 56) * t
+    → abs (val rest) ≤ 41 // (2 ^ 56) * t
     → (𝟘 ≤ val gh) × (val gh ≤ 𝟙) × (abs (val gl) ≤ 1 // (2 ^ 53))
     → Low off rest gh gl t a
 low_part off rest gh gl t a ((O, R), (G, L)) (T, top) (A, short, more) o r (g₀, g₁, l) =
@@ -79,14 +79,14 @@ low_part off rest gh gl t a ((O, R), (G, L)) (T, top) (A, short, more) o r (g₀
     let (a₃, b₃) = sides _ _ (rounds _ _ U) in
     let (u₁, u₂) = sides _ _ U in
     let v = val rest * val gh in
-    let V : abs v ≤ 19 // (2 ^ 56) * t =
+    let V : abs v ≤ 41 // (2 ^ 56) * t =
       lin (product_size (val rest) (val gh) _ gh_size & r) (reify atom) unfold follows in tt in
     let (K, k_is) = mul_good rest gh R G (lin (V & top & wide) (reify atom) unfold follows in tt) in
     let (a₄, b₄) = sides _ _ (rounds _ _ V) in
     let (v₁, v₂) = sides _ _ V in
     let x₁ = Ops.◌*◌ off gl in
     let x₂ = Ops.◌*◌ rest gh in
-    let W : abs (val x₁ + val x₂) ≤ 28 // (2 ^ 56) * t =
+    let W : abs (val x₁ + val x₂) ≤ 50 // (2 ^ 56) * t =
       sized_by _ _
         (lin (h_is & k_is & a₃ & a₄ & u₁ & v₁ & A & deep & T) (reify atom) unfold follows in tt,
           lin (h_is & k_is & b₃ & b₄ & u₂ & v₂ & A & deep & T) (reify atom) unfold follows in tt) in
@@ -95,7 +95,7 @@ low_part off rest gh gl t a ((O, R), (G, L)) (T, top) (A, short, more) o r (g₀
     let (w₁, w₂) = sides _ _ W in
     let x₃ = Ops.◌+◌ x₁ x₂ in
     let (l₁, l₂) = sides _ _ left in
-    let Z : abs (e + val x₃) ≤ 73 // (2 ^ 57) * t =
+    let Z : abs (e + val x₃) ≤ 117 // (2 ^ 57) * t =
       sized_by _ _
         (lin (e_is & j_is & a₂ & a₅ & l₁ & w₁ & A & deep & T) (reify atom) unfold follows in tt,
           lin (e_is & j_is & b₂ & b₅ & l₂ & w₂ & A & deep & T) (reify atom) unfold follows in tt) in
@@ -103,7 +103,7 @@ low_part off rest gh gl t a ((O, R), (G, L)) (T, top) (A, short, more) o r (g₀
     let (a₆, b₆) = sides _ _ (rounds _ _ Z) in
     let (z₁, z₂) = sides _ _ Z in
     let yl = M.trailing off rest gh gl in
-    let cross : abs (val rest * val gl) ≤ 19 // (2 ^ 109) * t =
+    let cross : abs (val rest * val gl) ≤ 41 // (2 ^ 109) * t =
       lin (product_size (val rest) (val gl) _ l & r) (reify atom) unfold follows in tt in
     let (c₁, c₂) = sides _ _ cross in
     record {

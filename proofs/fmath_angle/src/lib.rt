@@ -32,6 +32,9 @@ const FLATTEST: Real = MaybeNan::new(f64::from_bits(0x3c30_0000_0000_0000));
 const ONE: Real = 1.0;
 const TWO: Real = 2.0;
 const ZERO: Real = 0.0;
+const HALF: Real = 0.5;
+/// The largest double below `sqrt(1/2)`.
+const DIAGONAL: Real = MaybeNan::new(f64::from_bits(0x3fe6_a09e_667f_3bcc));
 const MINUS: Real = MaybeNan::new(f64::from_bits(0xbff0_0000_0000_0000));
 
 #[total]
@@ -77,6 +80,16 @@ fn turned(n: Real, d: Real, high: Real, low: Real, sign: Real) -> (Real, Real)
     ensures { result ≡ specs.model.turned n d high low sign }
 {
     let (q, rest) = ratio(n, d);
+    placed(q, rest, high, low, sign)
+}
+
+/// [`turned`] for the ratio `q + rest`.
+#[total]
+#[inline]
+fn placed(q: Real, rest: Real, high: Real, low: Real, sign: Real) -> (Real, Real)
+    requires { specs.model.IsRatio q }
+    ensures { result ≡ specs.model.placed q rest high low sign }
+{
     let shifted = q + SHIFT;
     let c = shifted - SHIFT;
     let [ah, al, gh, gl] = ATAN_PARTS[(shifted.to_bits() & 127) as usize];
@@ -113,8 +126,45 @@ fn beyond(c: Real, y: Real, yl: Real) -> Real
     let bend = (y * s) * ((ONE - s) * ((ONE + s2) * (ONE + s2 * s2)));
     let u = y - bend;
     let v = u * u;
-    let cube = (u * v) * (THIRD - v * (FIFTH - v * (SEVENTH - v * NINTH)));
+    let cube = (u * v) * ((THIRD - v * FIFTH) + (v * v) * (SEVENTH - v * NINTH));
     (yl * (ONE - TWO * s) - bend) - cube
+}
+
+/// `c = sqrt(u - z^2)` as `s` and `m`: it is near `s (1 + m)`.
+#[total]
+#[inline]
+fn other_leg(u: Real, z: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.other_leg u z }
+{
+    let p = z * z;
+    let (h, e) = fast_two_sum(u, -p);
+    let s = h.sqrt();
+    let s2 = s * s;
+    let errors = two_prod_err(z, z, p) + two_prod_err(s, s, s2);
+    (s, HALF * (((h - s2) + (e - errors)) / s2))
+}
+
+/// `a/c` for `c = sqrt(1 - a^2)`, as [`ratio`], for `a <= DIAGONAL`.
+#[total]
+#[inline]
+fn flat(a: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.flat a }
+{
+    let (s, m) = other_leg(ONE, a);
+    let (q, rest) = ratio(a, s);
+    (q, rest - q * m)
+}
+
+/// `c/a` for `c = sqrt(1 - a^2)`, as [`ratio`], for `a` above `DIAGONAL`.
+#[total]
+#[inline]
+fn steep(a: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.steep a }
+{
+    let v = ONE - a;
+    let (s, m) = other_leg(v + v, v);
+    let (q, rest) = ratio(s, a);
+    (q, rest + q * m)
 }
 
 /// The arctangent, the nearest `f64` for all arguments.
@@ -185,4 +235,99 @@ fn atan2_rare(y: f64, x: f64) -> f64
         return f64::NAN;
     }
     y.atan2_nearest(x)
+}
+
+/// The arcsine, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn asin(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.asin x) result }
+{
+    let a = Real::new(x).abs();
+    if TINY <= a && a < ONE {
+        let (h, l) = if a <= DIAGONAL {
+            let (q, rest) = flat(a);
+            placed(q, rest, ZERO, ZERO, ONE)
+        } else {
+            let (q, rest) = steep(a);
+            placed(q, rest, QUARTER_HIGH, QUARTER_LOW, MINUS)
+        };
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.copysign(x).to_bits());
+        }
+    }
+    asin_rare(x)
+}
+
+/// [`asin`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn asin_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.asin x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.asin_nearest()
+}
+
+/// `acos(x)` as a pair, for `a = |x|` from `TINY` and below 1.
+#[total]
+#[inline]
+fn obtuse_or_acute(x: f64, a: Real) -> (Real, Real)
+    requires { specs.model.IsSine a }
+    ensures { result ≡ specs.model.obtuse_or_acute x a }
+{
+    let sign = ONE.copysign(x);
+    if a <= DIAGONAL {
+        let (q, rest) = flat(a);
+        placed(q, rest, QUARTER_HIGH, QUARTER_LOW, -sign)
+    } else {
+        let (q, rest) = steep(a);
+        let high = if x < 0.0 { HALF_HIGH } else { ZERO };
+        let low = if x < 0.0 { HALF_LOW } else { ZERO };
+        placed(q, rest, high, low, sign)
+    }
+}
+
+/// `pi/2 - x` as a pair. For `|x| < TINY` it is within `2^-82` of `acos(x)`.
+#[total]
+#[inline]
+fn before_quarter(x: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.before_quarter x }
+{
+    let (h, e) = fast_two_sum(QUARTER_HIGH, -x);
+    fast_two_sum(h, e + QUARTER_LOW)
+}
+
+/// The arccosine, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn acos(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.acos x) result }
+{
+    let a = Real::new(x).abs();
+    if a < ONE {
+        let (h, l) = if a < TINY {
+            before_quarter(Real::new(x))
+        } else {
+            obtuse_or_acute(x, a)
+        };
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.to_bits());
+        }
+    }
+    acos_rare(x)
+}
+
+/// [`acos`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn acos_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.acos x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.acos_nearest()
 }

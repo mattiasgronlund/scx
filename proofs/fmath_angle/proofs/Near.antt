@@ -3,7 +3,7 @@ from Prim.Native.Nat use ◌^◌
 use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops
 from Rattle.core.specs.Lemmas.Numbers.Elementary.PiDigits use quarter_first, quarter_second, two_parts
 from Rattle.fmath_angle.crate.proofs.Joined use IsSign, Summed, signs, summed, zero_leads
-from Rattle.fmath_angle.crate.proofs.Ratio use sized_by
+from Rattle.fmath_angle.crate.proofs.Ratio use Quoted, sized_by
 from Rattle.fmath_angle.crate.proofs.Turned use Arc, arc
 use Rattle.fmath_angle.specs.Model as M
 from Rattle.fmath_shared.specs.ArcSlopes use atan_to_diagonal
@@ -87,16 +87,17 @@ bounds {t = t} {parts = parts} it =
     distributes : (l e t : ℚ) → (l - e) * t ≡ l * t - e * t
     distributes l e t = ring (reify atom) unfold alike in tt
 
-pub from_zero : (n d h l s : Float)
-    → M.Fits n d
+pub from_zero : (q rest h l s : Float) (t : ℚ) (θ : ℝ)
+    → Quoted q rest t
+    → R.◌≤±◌ (R.◌-◌ θ (atan (rat t))) (rat (1 // (2 ^ 90) * t))
     → Good h × (val h ≡ 𝟘)
     → Good l × (val l ≡ 𝟘)
     → Good s × (val s ≡ 𝟙)
-    → (t : ℚ) × (t * val d ≡ val n) × IsNormal (part) (atan (rat t)) (M.turned n d h l s)
-from_zero n d h l s fits (H, h₀) (L, l₀) (Z, one) =
-    let (t, is, it) = arc n d fits in
+    → IsNormal (part) θ (M.placed q rest h l s)
+from_zero q rest h l s t θ quoted apart (H, h₀) (L, l₀) (Z, one) =
+    let it = arc q rest t quoted in
     let (A, (Y, X)) = it.good in
-    let p = M.parts n d in
+    let p = M.parts q rest in
     let T = it.range in
     let T₀ : 𝟘 ≤ t = lin T (reify atom) unfold follows in tt in
     let sign : IsSign (val s) = inl one in
@@ -140,32 +141,35 @@ from_zero n d h l s fits (H, h₀) (L, l₀) (Z, one) =
     let e₁ = it.allowed.2 ✕ T₀ in
     let m = (it.l - 2 // 10000) * t in
     let top = Ord.≤-abs ℚ_algebra (val (M.fast_two_sum (M.fast_two_sum h (Ops.◌*◌ s p.0)).0 (Ops.◌*◌ s p.1.0)).0) in
-    (t, is,
-      settled parts (atan (rat t)) m (it.e * t)
-        (subst (λ q. R.◌≤±◌ (R.◌-◌ (atan (rat {R = ℝ} t)) (rat q)) (rat (it.e * t)))
-          (lin (h₀ & l₀ & a_is' & y_is' & x_is') (reify atom) unfold follows in tt) it.near)
+    let far = 1 // (2 ^ 90) * t in
+    let whole = val p.0 + val p.1.0 + val p.1.1 in
+    let near : R.◌≤±◌ (R.◌-◌ θ (rat whole)) (rat (it.e * t + far)) =
+      let facts = S.◌&◌ apart (S.◌&◌ it.near (S.of_≡ (Real.rat-add (it.e * t) far))) in
+      (S.lin facts (reify atom) unfold S.follows in tt, S.lin facts (reify atom) unfold S.follows in tt) in
+      settled parts θ m (it.e * t + far)
+        (subst (λ q. R.◌≤±◌ (R.◌-◌ θ (rat q)) (rat (it.e * t + far)))
+          (lin (h₀ & l₀ & a_is' & y_is' & x_is') (reify atom) unfold follows in tt) near)
         (lin (half & T) (reify atom) unfold follows in tt, T.1)
         (lin (top & low & high₂ & s₁ & h₀ & a_is' & y_is' & e₁ & T) (reify atom) unfold follows in tt,
           sized_by _ _
             (lin (high₁ & h₀ & a_is' & y_is' & it.first.1 & y₁ & T) (reify atom) unfold follows in tt,
               lin (high₂ & h₀ & a_is' & y_is' & a₀ & y₂ & T) (reify atom) unfold follows in tt))
         (lin (half & T) (reify atom) unfold follows in tt)
-        (lin (grow & half & T) (reify atom) unfold follows in tt))
+        (lin (grow & half & T) (reify atom) unfold follows in tt)
 
 -- With a quarter or half turn K, near h + l.
-pub from_turn : (n d h l s : Float) (K : ℝ)
-    → M.Fits n d
+pub from_turn : (q rest h l s : Float) (t : ℚ) (θ K : ℝ)
+    → Quoted q rest t
+    → R.◌≤±◌ (R.◌-◌ θ (atan (rat t))) (rat (1 // (2 ^ 90) * t))
     → Good h × ((157 // 100 ≤ val h) × (val h ≤ 31416 // 10000))
     → Good l × (abs (val l) ≤ 1 // (2 ^ 52))
     → R.◌≤±◌ (R.◌-◌ K (rat (val h + val l))) (rat (1 // (2 ^ 100)))
     → Good s × IsSign (val s)
-    → (t : ℚ)
-      × (t * val d ≡ val n)
-      × IsNormal (part) (R.◌+◌ K (R.◌*◌ (rat (val s)) (atan (rat t)))) (M.turned n d h l s)
-from_turn n d h l s K fits (H, (h₀, h₁)) (L, l_size) turn (Z, sign) =
-    let (t, is, it) = arc n d fits in
+    → IsNormal (part) (R.◌+◌ K (R.◌*◌ (rat (val s)) θ)) (M.placed q rest h l s)
+from_turn q rest h l s t θ K quoted apart (H, (h₀, h₁)) (L, l_size) turn (Z, sign) =
+    let it = arc q rest t quoted in
     let (A, (Y, X)) = it.good in
-    let p = M.parts n d in
+    let p = M.parts q rest in
     let T = it.range in
     let σ = val s in
     let a₀ = it.first.0 in
@@ -204,9 +208,9 @@ from_turn n d h l s K fits (H, (h₀, h₁)) (L, l_size) turn (Z, sign) =
             (lin (y_abs & n₂ & h₀ & a₂ & Ord.≤-abs ℚ_algebra (val x)) (reify atom) unfold follows in tt)) in
     let (low, high) = bounds it in
     let whole = val p.0 + val p.1.0 + val p.1.1 in
-    let e = it.e * t in
-    let e₁ : e ≤ 80 // (2 ^ 68) =
-      lin (it.allowed.1 ✕ T.1 & it.allowed.2) (reify atom) unfold follows in tt in
+    let far = 1 // (2 ^ 90) * t in
+    let e = it.e * t + far in
+    let e₁ : e ≤ 81 // (2 ^ 68) = lin (it.whole & T) (reify atom) unfold follows in tt in
     let some : 𝟘 ≤ whole =
       let T₀ : 𝟘 ≤ t = lin T (reify atom) unfold follows in tt in
       lin (low & it.allowed.3 ✕ T₀ & it.allowed.2 ✕ T₀ & T) (reify atom) unfold follows in tt in
@@ -226,19 +230,21 @@ from_turn n d h l s K fits (H, (h₀, h₁)) (L, l_size) turn (Z, sign) =
       ] in
     let (w₁, w₂) = sides _ _ w_abs in
     let (x₁, x₂) = sides _ _ x_abs in
-    let θ = atan (rat {R = ℝ} t) in
+    let near_θ : R.◌≤±◌ (R.◌-◌ θ (rat whole)) (rat e) =
+      let facts = S.◌&◌ apart (S.◌&◌ it.near (S.of_≡ (Real.rat-add (it.e * t) far))) in
+      (S.lin facts (reify atom) unfold S.follows in tt, S.lin facts (reify atom) unfold S.follows in tt) in
     let near : R.◌≤±◌ (R.◌-◌ (R.◌*◌ (rat σ) θ) (rat σ_whole)) (rat e) =
       let minus : rat {R = ℝ} (neg 𝟙) ≡ R.neg R.𝟙 = rat-neg Real.ℝ_algebra 𝟙 in
       elim sign [
         | inl one ↦
             let facts =
-              S.◌&◌ it.near
+              S.◌&◌ near_θ
                 (S.◌&◌ (S.multiple θ (S.of_≡ (ap (rat {R = ℝ}) one)))
                   (S.of_≡ (ap (rat {R = ℝ}) (one_time σ whole one)))) in
             (S.lin facts (reify atom) unfold S.follows in tt, S.lin facts (reify atom) unfold S.follows in tt)
         | inr one ↦
             let facts =
-              S.◌&◌ it.near
+              S.◌&◌ near_θ
                 (S.◌&◌ (S.multiple θ (S.of_≡ (ap (rat {R = ℝ}) one ∙ minus)))
                   (S.of_≡ (ap (rat {R = ℝ}) (other σ whole one) ∙ rat-neg Real.ℝ_algebra whole))) in
             (S.lin facts (reify atom) unfold S.follows in tt, S.lin facts (reify atom) unfold S.follows in tt)
@@ -251,7 +257,6 @@ from_turn n d h l s K fits (H, (h₀, h₁)) (L, l_size) turn (Z, sign) =
             (S.◌&◌ (S.of_≡ (Real.rat-add (val h + val l) σ_whole)) (S.of_≡ (Real.rat-add (1 // (2 ^ 100)) e)))) in
       (S.lin facts (reify atom) unfold S.follows in tt, S.lin facts (reify atom) unfold S.follows in tt) in
     let top = Ord.≤-abs ℚ_algebra (val (M.fast_two_sum (M.fast_two_sum h (Ops.◌*◌ s p.0)).0 (Ops.◌*◌ s p.1.0)).0) in
-    (t, is,
       settled parts v (77 // 100) (1 // (2 ^ 100) + e)
         (subst (λ q. R.◌≤±◌ (R.◌-◌ v (rat q)) (rat (1 // (2 ^ 100) + e)))
           (lin split (reify atom) unfold follows in tt) together)
@@ -260,7 +265,7 @@ from_turn n d h l s K fits (H, (h₀, h₁)) (L, l_size) turn (Z, sign) =
           sized_by _ _ (lin (high₁ & h₁ & a₁ & y₁) (reify atom) unfold follows in tt,
             lin (high₂ & h₀ & a₂ & y₂) (reify atom) unfold follows in tt))
         (lin T (reify atom) unfold follows in tt)
-        (lin e₁ (reify atom) unfold follows in tt))
+        (lin e₁ (reify atom) unfold follows in tt)
   where
     one_time : (σ x : ℚ) → σ ≡ 𝟙 → σ * x ≡ x
     one_time σ x one = lin (multiple x one) (reify atom) unfold follows in tt

@@ -42,15 +42,52 @@ scaled x y m sign h =
 pub sized_by : (q n : ℚ) → (q ≤ n) × (neg q ≤ n) → abs q ≤ n
 sized_by q n p = Ord.abs-≤ ℚ_algebra q n p.0 p.1
 
+-- A ratio that may be a little above 1.
+abbrev pub Loose : (n d : Float) → Type 0
+Loose n d =
+    (Good n × Good d)
+    × 1 // (2 ^ 500) ≤ val n
+    × val n ≤ 1001 // 1000 * val d
+    × val d ≤ nat (2 ^ 500)
+    × 1 // (2 ^ 61) * val d ≤ val n
+
+pub loose : {n d : Float} → M.Fits n d → Loose n d
+loose (G, least, order, most, flat) =
+    (G, least, lin (order & least) (reify atom) unfold follows in tt, most, flat)
+
 pub record Quotient (n d : Float) : Type 0 where
   pub ratio : ℚ
   pub is : ratio * val d ≡ val n
-  pub range : (1 // (2 ^ 61) ≤ ratio) × (ratio ≤ 𝟙)
+  pub range : (1 // (2 ^ 61) ≤ ratio) × (ratio ≤ 1001 // 1000)
   pub good : Good (M.ratio n d).0 × Good (M.ratio n d).1
   pub near : abs (val (M.ratio n d).0 - ratio) ≤ 9 // (2 ^ 55) * ratio
   pub sum : abs (val (M.ratio n d).0 + val (M.ratio n d).1 - ratio) ≤ 1 // (2 ^ 100) * ratio
 
-pub quotient : (n d : Float) → M.Fits n d → Quotient n d
+-- The float q and the rest of a ratio t that they are near.
+pub record Quoted (q rest : Float) (t : ℚ) : Type 0 where
+  pub range : (1 // (2 ^ 61) ≤ t) × (t ≤ 𝟙)
+  pub good : Good q × Good rest
+  pub near : abs (val q - t) ≤ 20 // (2 ^ 55) * t
+  pub sum : abs (val q + val rest - t) ≤ 1 // (2 ^ 100) * t
+
+pub quoted : {n d : Float} → (it : Quotient n d) → M.Fits n d → Quoted (M.ratio n d).0 (M.ratio n d).1 it.ratio
+quoted {d = d} it (_, least, order, _, _) = record {
+    range = (it.range.0,
+      Ord.mul_cancel ℚ_algebra _ _ (val d) (λ k. lin (k & least & order) (reify atom) unfold follows in tt)
+        (lin (it.is & order) (reify atom) unfold follows in tt));
+    good = it.good;
+    near = lin (it.near & it.range) (reify atom) unfold follows in tt;
+    sum = it.sum;
+  }
+
+-- What `placed` takes.
+pub is_ratio : {q rest : Float} {t : ℚ} → Quoted q rest t → M.IsRatio q
+is_ratio it =
+    let (p, r) = sides _ _ it.near in
+    (it.good.0, lin (r & it.range) (reify atom) unfold follows in tt,
+      lin (p & it.range) (reify atom) unfold follows in tt)
+
+pub quotient : (n d : Float) → Loose n d → Quotient n d
 quotient n d ((N, D), least, order, most, flat) =
     let ((One, one), top, small, wide, whole, room, many, tiny_is, room') = closed in
     let x = val n in
@@ -63,7 +100,7 @@ quotient n d ((N, D), least, order, most, flat) =
     let j = inv y in
     let unit : y * j ≡ 𝟙 = mul-inv_of_pos y positive in
     let J : 𝟘 ≤ j = lin (inv-pos y positive) (reify atom) unfold follows in tt in
-    let long : j ≤ nat (2 ^ 500) =
+    let long : j ≤ nat 2 * nat (2 ^ 500) =
       lin (unit & order ✕ J & least ✕ J & whole & multiple (nat (2 ^ 500)) unit & multiple j whole) (reify atom) unfold follows in tt in
     let short : 1 // (2 ^ 500) ≤ j =
       lin (unit & most ✕ J & multiple (1 // (2 ^ 500)) unit & multiple j whole) (reify atom) unfold follows in tt in
@@ -89,7 +126,7 @@ quotient n d ((N, D), least, order, most, flat) =
     let is : t * y ≡ x = lin (multiple x unit) (reify atom) unfold follows in tt in
     let lowest : 1 // (2 ^ 61) ≤ t =
       lin (flat ✕ J & multiple (1 // (2 ^ 61)) unit) (reify atom) unfold follows in tt in
-    let highest : t ≤ 𝟙 = lin (order ✕ J & unit) (reify atom) unfold follows in tt in
+    let highest : t ≤ 1001 // 1000 = lin (order ✕ J & unit) (reify atom) unfold follows in tt in
     let (a₂, b₂) = sides _ _ (scaled x (i - j) _ X first) in
     let size₂ : abs q₀ ≤ 101 // 100 * t =
       sized_by _ _ (lin (a₂ & T) (reify atom) unfold follows in tt, lin (b₂ & T) (reify atom) unfold follows in tt) in

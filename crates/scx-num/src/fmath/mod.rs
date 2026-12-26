@@ -23,8 +23,8 @@
 //! double-double for under 2%.
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
-//! `log2`, `log10`, `atan` and `atan2`, whose rare paths in Rust have no proof there.
-//! `cos` and `acos` keep a plain-double fast path ahead of the double-double,
+//! `log2`, `log10`, `atan`, `atan2`, `asin` and `acos`, whose rare paths in Rust have no proof
+//! there. `sin`, `cos` and `tan` keep a plain-double fast path ahead of the double-double,
 //! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
 //! and each bound's proof.
 //!
@@ -100,10 +100,11 @@
 //! 294 to 305, `sinh` 215 to 238, `cosh` 199 to 216, `tanh` 224 to 244, `cbrt` 123 to
 //! 114, `hypot` 188 to 179, `powf` 444 to 466, `powi` 351 to 368.
 //!
-//! Some functions have new fast paths since. MEASURED 2026-12-25 on a Ryzen 9 3900X, one core
-//! pinned, 4,096 random inputs in `[-10, 10]` (logarithms: `[0, 20]`), best of 200
-//! passes, in ns before and after, for calls that each wait for the one before and for independent calls. The targets are the
-//! default x86-64 one and `wasm32-wasip1` under wasmtime 49:
+//! Some functions have new fast paths since. MEASURED 2026-12-25 and 2026-12-26 on a Ryzen 9
+//! 3900X, one core pinned, 4,096 random inputs in `[-10, 10]` (logarithms: `[0, 20]`; `asin`
+//! and `acos`: `[-1, 1]`), best of 200 passes, in ns before and after, for calls that each wait
+//! for the one before and for independent calls. The targets are the default x86-64 one and
+//! `wasm32-wasip1` under wasmtime 49:
 //!
 //! | function | x86-64, waiting | x86-64, independent | wasm32, waiting | wasm32, independent |
 //! |---|---|---|---|---|
@@ -114,8 +115,10 @@
 //! | `ln` | 32.6 to 14.7 | 21.8 to 10.5 | 38.3 to 14.8 | 26.4 to 10.5 |
 //! | `log2` | 34.8 to 21.2 | 25.4 to 12.3 | 41.1 to 22.7 | 34.0 to 14.4 |
 //! | `log10` | 39.9 to 21.2 | 26.2 to 12.3 | 43.2 to 21.5 | 31.1 to 13.1 |
-//! | `atan` | 47.3 to 31.6 | 35.9 to 18.0 | 55.5 to 28.4 | 45.6 to 17.7 |
-//! | `atan2` | 45.8 to 36.4 | 40.3 to 26.9 | 59.4 to 34.5 | 52.9 to 25.0 |
+//! | `atan` | 44.5 to 29.0 | 33.7 to 17.0 | 52.2 to 25.5 | 42.8 to 16.5 |
+//! | `atan2` | 45.8 to 38.0 | 40.1 to 28.1 | 59.4 to 33.3 | 52.8 to 25.0 |
+//! | `asin` | 60.9 to 39.5 | 50.1 to 28.5 | 81.1 to 42.5 | 68.1 to 30.2 |
+//! | `acos` | 42.9 to 41.0 | 35.2 to 29.3 | 52.5 to 41.4 | 46.8 to 29.4 |
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -307,14 +310,14 @@ pub fn tan(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn asin(x: f64) -> f64 {
-    inverse::asin(x)
+    angle::asin(x)
 }
 
 /// The arccosine, in `[0, pi]`; NaN outside `[-1, 1]`.
 #[inline]
 #[must_use]
 pub fn acos(x: f64) -> f64 {
-    inverse::acos(x)
+    angle::acos(x)
 }
 
 /// The arctangent, in `[-pi/2, pi/2]`.

@@ -1,9 +1,10 @@
 // Written for solidcorex. Apache-2.0.
-//! The fast paths of `atan` and `atan2`, proved in Rattle (`proofs/fmath_angle`).
+//! The fast paths of `atan`, `atan2`, `asin` and `acos`, proved in Rattle
+//! (`proofs/fmath_angle`).
 
 use super::atan_table::ATAN_PARTS;
 use super::dd::at;
-use super::inverse::{atan_rare, atan2_rare};
+use super::inverse::{acos_rare, asin_rare, atan_rare, atan2_rare};
 use crate::eft::{fast_two_sum, two_prod_err};
 
 /// `1.5 2^46`: a double of at most 1 plus this is rounded to a multiple of 1/64, whose number is
@@ -22,6 +23,12 @@ const HALF_LOW: f64 = f64::from_bits(0x3ca1_a626_3314_5c07);
 /// `127 2^-68` of the result, a little less than `2^-61`.
 const CLEAR: f64 = f64::from_bits(0x3ff0_2040_0000_0000);
 
+const ONE: f64 = 1.0;
+/// `2^-27`: the smallest argument of the fast paths of `atan`, `asin` and `acos`.
+const TINY: f64 = 7.450_580_596_923_828e-9;
+/// The largest double below `sqrt(1/2)`.
+const DIAGONAL: f64 = f64::from_bits(0x3fe6_a09e_667f_3bcc);
+
 /// `high + low + sign atan(n/d)` as a pair, for `n <= d`: `high + low` is 0, `pi/2` or `pi`,
 /// `sign` is 1 or -1, and it is 1 if `high` is 0.
 ///
@@ -32,6 +39,12 @@ const CLEAR: f64 = f64::from_bits(0x3ff0_2040_0000_0000);
 #[inline]
 fn turned(n: f64, d: f64, high: f64, low: f64, sign: f64) -> (f64, f64) {
     let (q, rest) = ratio(n, d);
+    placed(q, rest, high, low, sign)
+}
+
+/// [`turned`] for the ratio `q + rest`.
+#[inline]
+fn placed(q: f64, rest: f64, high: f64, low: f64, sign: f64) -> (f64, f64) {
     let shifted = q + SHIFT;
     let c = shifted - SHIFT;
     let [ah, al, gh, gl] = at(&ATAN_PARTS, (shifted.to_bits() & 127) as usize).map(f64::from_bits);
@@ -61,7 +74,7 @@ fn beyond(c: f64, y: f64, yl: f64) -> f64 {
     let bend = (y * s) * ((1.0 - s) * ((1.0 + s2) * (1.0 + s2 * s2)));
     let u = y - bend;
     let v = u * u;
-    let cube = (u * v) * (THIRD - v * (FIFTH - v * (SEVENTH - v * NINTH)));
+    let cube = (u * v) * ((THIRD - v * FIFTH) + (v * v) * (SEVENTH - v * NINTH));
     (yl * (1.0 - 2.0 * s) - bend) - cube
 }
 
@@ -113,12 +126,166 @@ pub(super) fn atan2(y: f64, x: f64) -> f64 {
     atan2_rare(y, x)
 }
 
+/// `c = sqrt(u - z^2)` as `s` and `m`: it is near `s (1 + m)`, and `m` is near `(c^2 - s^2)/(2 s^2)`.
+///
+/// `1 - a^2` has two such forms: `u = 1`, `z = a`, and `u = 2 v`, `z = v` for `v = 1 - a`, which
+/// is exact from 1/2.
+#[inline]
+fn other_leg(u: f64, z: f64) -> (f64, f64) {
+    let p = z * z;
+    let (h, e) = fast_two_sum(u, -p);
+    let s = h.sqrt();
+    let s2 = s * s;
+    let errors = two_prod_err(z, z, p) + two_prod_err(s, s, s2);
+    // The division starts last: earlier, it would hold up the one in `ratio`.
+    (s, 0.5 * (((h - s2) + (e - errors)) / s2))
+}
+
+/// `a/c` for `c = sqrt(1 - a^2)`, as [`ratio`], for `a <= DIAGONAL`.
+#[inline]
+fn flat(a: f64) -> (f64, f64) {
+    let (s, m) = other_leg(1.0, a);
+    let (q, rest) = ratio(a, s);
+    (q, rest - q * m)
+}
+
+/// `c/a` for `c = sqrt(1 - a^2)`, as [`ratio`], for `a` above `DIAGONAL`.
+#[inline]
+fn steep(a: f64) -> (f64, f64) {
+    let v = 1.0 - a;
+    let (s, m) = other_leg(v + v, v);
+    let (q, rest) = ratio(s, a);
+    (q, rest + q * m)
+}
+
+/// The arcsine, correctly rounded, as [`atan`].
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the two comparisons stay as in the copy that is proved"
+)]
+pub(super) fn asin(x: f64) -> f64 {
+    let a = x.abs();
+    if TINY <= a && a < 1.0 {
+        let (h, l) = if a <= DIAGONAL {
+            let (q, rest) = flat(a);
+            placed(q, rest, 0.0, 0.0, 1.0)
+        } else {
+            let (q, rest) = steep(a);
+            placed(q, rest, QUARTER_HIGH, QUARTER_LOW, -1.0)
+        };
+        if h + l * CLEAR == h {
+            return h.copysign(x);
+        }
+    }
+    asin_rare(x)
+}
+
+/// `acos(x)` as a pair, for `a = |x|` from `TINY` and below 1.
+#[inline]
+fn obtuse_or_acute(x: f64, a: f64) -> (f64, f64) {
+    // Not by a branch: the signs of the arguments have no pattern, and a wrong guess costs 4 ns.
+    let sign = ONE.copysign(x);
+    if a <= DIAGONAL {
+        let (q, rest) = flat(a);
+        placed(q, rest, QUARTER_HIGH, QUARTER_LOW, -sign)
+    } else {
+        let (q, rest) = steep(a);
+        let high = if x < 0.0 { HALF_HIGH } else { 0.0 };
+        let low = if x < 0.0 { HALF_LOW } else { 0.0 };
+        placed(q, rest, high, low, sign)
+    }
+}
+
+/// `pi/2 - x` as a pair. For `|x| < TINY` it is within `2^-82` of `acos(x)`.
+#[inline]
+fn before_quarter(x: f64) -> (f64, f64) {
+    let (h, e) = fast_two_sum(QUARTER_HIGH, -x);
+    fast_two_sum(h, e + QUARTER_LOW)
+}
+
+/// The arccosine, correctly rounded, as [`atan`].
+#[inline]
+pub(super) fn acos(x: f64) -> f64 {
+    let a = x.abs();
+    if a < 1.0 {
+        let (h, l) = if a < TINY {
+            before_quarter(x)
+        } else {
+            obtuse_or_acute(x, a)
+        };
+        if h + l * CLEAR == h {
+            return h;
+        }
+    }
+    acos_rare(x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::dd::pow2;
-    use super::super::fast_check::{count, hard_cases, log_uniform, ulps};
+    use super::super::fast_check::{count, hard_cases, log_uniform, ulps, uniform};
     use super::*;
     use crate::hash::Rng;
+
+    /// `asin` and `acos` against their slow paths, bit for bit.
+    fn run_sines(n: u64) {
+        let one = |x: f64| {
+            for x in [x, -x] {
+                let (got, want) = (asin(x), asin_rare(x));
+                assert_eq!(got.to_bits(), want.to_bits(), "asin({x:e})");
+                let (got, want) = (acos(x), acos_rare(x));
+                assert_eq!(got.to_bits(), want.to_bits(), "acos({x:e})");
+            }
+        };
+        let mut failed = 0;
+        let mut r = Rng::new(0x2195_ac05);
+        for i in 0..n {
+            let x = match i % 4 {
+                0 => uniform(&mut r, 0.0, 1.0),
+                // Near 1, where acos(x) is about sqrt(2 (1 - x)).
+                1 => 1.0 - log_uniform(&mut r, -54.0, 0.0).abs(),
+                // Near the limit between the two forms.
+                2 => ulps(DIAGONAL, (r.next_u64() % 4097) as i64 - 2048),
+                _ => log_uniform(&mut r, -60.0, 0.0),
+            };
+            one(x);
+            let a = x.abs();
+            if (TINY..1.0).contains(&a) {
+                let (h, l) = obtuse_or_acute(x, a);
+                failed += u64::from(h + l * CLEAR != h);
+            }
+        }
+        println!("acos: the rounding test failed for {failed} of {n}");
+        assert!(failed < n / 50 + 10);
+        for x in [1.0, DIAGONAL, TINY, 0.5, f64::MIN_POSITIVE] {
+            for i in -200..=200 {
+                one(ulps(x, i));
+            }
+        }
+        for name in ["asin", "acos"] {
+            for x in hard_cases(name) {
+                one(x);
+            }
+        }
+        for x in [0.0, 5e-324, 2.0, f64::MAX, f64::INFINITY, f64::NAN] {
+            one(x);
+        }
+        assert_eq!(asin(-0.0).to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(acos(1.0).to_bits(), 0);
+        assert_eq!(acos(-1.0).to_bits(), HALF_HIGH.to_bits());
+    }
+
+    #[test]
+    fn sines_change_no_bit() {
+        run_sines(count(20_000));
+    }
+
+    #[test]
+    #[ignore = "minutes; for release builds"]
+    fn sines_change_no_bit_long() {
+        run_sines(count(100_000_000));
+    }
 
     /// `atan` and `atan2` against the paths that they had alone before, bit for bit.
     fn run(n: u64) {

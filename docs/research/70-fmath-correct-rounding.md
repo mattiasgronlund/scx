@@ -29,7 +29,7 @@ bounds: exactness and halfway points.
 Each function takes up to three phases. Each phase ends in a rounding test with a proven radius.
 
 1. **Fast.** This is the existing double-double evaluation, unchanged except that its low word is
-   now kept. `cos`, `sin`, `tan` and `acos` first run a plain-double kernel and test it.
+   now kept. `cos`, `sin` and `tan` first run a plain-double kernel and test it.
 2. **Precise** (trigonometric, inverse trigonometric). A tighter double-double: a longer
    series, or the series tail carried in double-double. It runs at under 2% of calls.
 3. **Accurate** (`accurate.rs`, on `big.rs`). The value recomputed in `Big`, a binary float with
@@ -226,7 +226,6 @@ divides the fast pair and runs the same test.
 | path | bound | radius | seen |
 |---|---|---|---|
 | fast (`atan_dd` etc.) | `2^-65.3` | `2^-64.3` | `2^-67.28`, `2^-66.98`, `2^-67.24` (`atan`, `asin`, `atan2`) |
-| `fast_acos` (cubic) | `2^-64` (`2^-65.8` by the budget) | `e = 1 + 2^-7`, good for `2^-61.01` | `2^-66.01` |
 | precise (`finish_precise`) | `2^-79` | `2^-78` | `2^-81.62` to `2^-81.99` |
 
 The fast bound covers four terms: the series truncation (`d^11/11`, under `2^-73.5 |d|`), the
@@ -242,16 +241,21 @@ nonzero multiple of a fixed unit. So `atan(y/x)` rounds as `y/x` does. The comme
 branch in `inverse.rs` gives the proof. The worst-case counter-example was `y =
 5.13067100162297e-290`, `x = 2.305843009213694e18`.
 
-**12-26: `atan` and `atan2` have a fast path of their own**, `turned` in `angle.rs`, within
-`127 2^-68` relative. A copy in Rattle is proved, with both functions (`proofs/fmath_angle`). The text
-above now holds for `atan_rare` and `atan2_rare`, which take over where the test of `turned` fails
-(about 1 call in 125 for `atan`).
+**12-26: the four functions have a fast path of their own**, in `angle.rs`, within `127 2^-68`
+relative. A copy in Rattle is proved, with all four functions (`proofs/fmath_angle`). The text above now
+holds for the `*_rare` functions in `inverse.rs`, which take over where the rounding test fails (about 1
+call in 125 for `atan`, and 1 in 150 for `acos`). `acos_rare` starts with the precise path.
 
 - **One division.** With `t = n/d` and `c` the nearest multiple of 1/64, `u = (t - c)/(1 + t c)` needs a
   second division. The code takes `y = (t - c)/(1 + c^2)`, with `1/(1 + c^2)` from the table. For
   `s = c y`, `(1 - s)(1 + s^2)(1 + s^4)` is `(1 - s^8)/(1 + s)`, and `u = y - y s/(1 + s)`.
 - **The limits.** `atan` takes the fast path for `2^-27 <= |x| <= 2^60`. In `atan2` the shorter side is at
   least `2^-500`, the longer side is at most `2^500`, and their ratio is at least `2^-60`.
+- **`asin` and `acos`.** For `a = |x|` and `c = sqrt(1 - a^2)`, both use the arctangent of `a/c` for `a` below
+  `sqrt(1/2)`, and of `c/a` above it. The code takes the root as `s (1 + m)`, with `s` a double and `m`
+  below `2^-51`. It gives the ratio with `s`, and `m` then corrects the low part of that ratio.
+- **Near 1.** `1 - a^2` loses digits there. For `v = 1 - a`, which is exact from 1/2, it is `2 v - v^2`.
+- **`acos` near 0.** Below `2^-27` the result is `pi/2 - x`, within `2^-70`.
 
 ### 4.5 `hypot`, `cbrt`
 

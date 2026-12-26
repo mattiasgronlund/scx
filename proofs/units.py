@@ -221,6 +221,14 @@ ANGLE = Unit(
         ("lib", "beyond"): "angle",
         ("lib", "atan"): "angle",
         ("lib", "atan2"): "angle",
+        ("lib", "placed"): "angle",
+        ("lib", "other_leg"): "angle",
+        ("lib", "flat"): "angle",
+        ("lib", "steep"): "angle",
+        ("lib", "asin"): "angle",
+        ("lib", "obtuse_or_acute"): "angle",
+        ("lib", "before_quarter"): "angle",
+        ("lib", "acos"): "angle",
     },
     imports={
         "angle": {
@@ -230,6 +238,8 @@ ANGLE = Unit(
             "ATAN_PARTS": "super::atan_table",
             "atan_rare": "super::inverse",
             "atan2_rare": "super::inverse",
+            "asin_rare": "super::inverse",
+            "acos_rare": "super::inverse",
         }
     },
     fixed={
@@ -237,6 +247,8 @@ ANGLE = Unit(
         ("eft", "fma"): FMA_TEXT,
         ("mod", "atan"): "fn atan(x: f64) -> f64 { angle::atan(x) }",
         ("mod", "atan2"): "fn atan2(y: f64, x: f64) -> f64 { angle::atan2(y, x) }",
+        ("mod", "asin"): "fn asin(x: f64) -> f64 { angle::asin(x) }",
+        ("mod", "acos"): "fn acos(x: f64) -> f64 { angle::acos(x) }",
         ("lib", "row"): "fn row(ah: u64, al: u64, gh: u64, gl: u64) -> (Real, Real, Real, Real)"
         " { ( MaybeNan::new(f64::from_bits(ah)), MaybeNan::new(f64::from_bits(al)),"
         " MaybeNan::new(f64::from_bits(gh)), MaybeNan::new(f64::from_bits(gl)), ) }",
@@ -244,6 +256,10 @@ ANGLE = Unit(
         " { if x.is_nan() { return f64::NAN; } x.atan_nearest() }",
         ("lib", "atan2_rare"): "fn atan2_rare(y: f64, x: f64) -> f64"
         " { if x.is_nan() || y.is_nan() { return f64::NAN; } y.atan2_nearest(x) }",
+        ("lib", "asin_rare"): "fn asin_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.asin_nearest() }",
+        ("lib", "acos_rare"): "fn acos_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.acos_nearest() }",
     },
     heads={
         "lib": "mod tables; use core::num::MaybeNan; use tables::ATAN_PARTS; type Real = MaybeNan<f64>;",
@@ -252,8 +268,9 @@ ANGLE = Unit(
     tables=("ATAN_PARTS",),
     table_files=("atan_table", "rt_tables"),
     not_proved=(
-        "of `atan` and `atan2`, the Rust `atan_rare` and `atan2_rare` in `inverse.rs`, with `accurate.rs`"
-        " (Rattle's copies call its own proved `atan_nearest` and `atan2_nearest`)",
+        "of `atan`, `atan2`, `asin` and `acos`, the Rust `atan_rare`, `atan2_rare`, `asin_rare` and"
+        " `acos_rare` in `inverse.rs`, with `accurate.rs` (Rattle's copies call its own proved"
+        " `atan_nearest` and so on)",
     ),
 )
 

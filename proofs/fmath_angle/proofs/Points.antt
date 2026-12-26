@@ -8,7 +8,7 @@ use Rattle.fmath_angle.specs.Model as M
 from Rattle.fmath_angle.crate.proofs.Near use part
 from Rattle.fmath_angle.crate.proofs.Quadrants use
     Found, above, atan2_of_size, atan_of_size, found, half, half_turn, minus, plain_turn, quarter, quarter_turn, ratio_is,
-    steep, turns, zeros
+    slanted, steep_slope, turns, zeros
 from Rattle.fmath_angle.crate.proofs.Ratio use sized_by
 from Rattle.fmath_shared.specs.ArcOfPoints use atan2_above, atan2_right
 from Rattle.fmath_shared.specs.Is use sides
@@ -60,7 +60,7 @@ longest = Ops.lit 0x5f30000000000000
 abbrev pub flattest : Float
 flattest = Ops.lit 0x3c30000000000000
 
-ends :
+pub ends :
     (Good tiny × (val tiny ≡ 1 // (2 ^ 27)))
     × (Good big × (val big ≡ nat (2 ^ 60)))
     × (Good shortest × (val shortest ≡ 1 // (2 ^ 500)))
@@ -106,7 +106,7 @@ steep_fits x a is own most up =
     ((O, A), lin (o & small) (reify atom) unfold follows in tt, QL.total _ _ more,
       lin (hi & b & wide) (reify atom) unfold follows in tt, lin (hi & b & o) (reify atom) unfold follows in tt)
 
-abbrev Passes : Float × Float → Type 0
+abbrev pub Passes : Float × Float → Type 0
 Passes sum = eq (Ops.◌+◌ sum.0 (Ops.◌*◌ sum.1 M.clear)) sum.0 ≡ true
 
 pub flat_atan : (x a : Float) → a ≡ size x → T (fits binary64 a)
@@ -116,7 +116,7 @@ pub flat_atan : (x a : Float) → a ≡ size x → T (fits binary64 a)
 flat_atan x a is own least most flat test =
     let F = flat_fits x a is own least most flat in
     let (none, (O, o), _, _, _, _, _) = turns in
-    let near = plain_turn a M.one F in
+    let near = plain_turn _ _ _ (slanted a M.one F) in
     let same : val a / val M.one ≡ val (size x) =
       ratio_is (val a) (val M.one) (val a) (above a M.one F) (lin (multiple (val a) o) (reify atom) unfold follows in tt)
       ∙ ap val is in
@@ -142,8 +142,8 @@ steep_atan x a is own most up test =
     let one : u * val a ≡ 𝟙 =
       lin (multiple (val M.one) unit & o) (reify atom) unfold follows in tt in
     let u₀ : 𝟘 ≤ u = lin (multiple (inv (val a)) o & I) (reify atom) unfold follows in tt in
-    let v = steep (val a) u some u₀ one in
-    let near = quarter_turn M.one a minus F Z (atan (rat (val a))) (inr (z, v)) in
+    let v = steep_slope (val a) u some u₀ one in
+    let near = quarter_turn _ _ minus _ (slanted M.one a F) Z (atan (rat (val a))) (inr (z, v)) in
     let sum = M.turned M.one a quarter.0 quarter.1 minus in
     let it = found _ sum near.0 near.1 test in
     (it.finite,
@@ -290,7 +290,7 @@ mod _ (y x a b : Float) (a_is : a ≡ size y) (b_is : b ≡ size x) (finite : Is
       → let sum = M.turned a b zeros zeros M.one in Passes sum → Answer sum.0
   flat_right F right =
       let is = right_angle (val a) (val b) (val x) (above a b F) ((on_side (above a b F)).1 right) in
-      let near = plain_turn a b F in
+      let near = plain_turn _ _ _ (slanted a b F) in
       let sum = M.turned a b zeros zeros M.one in
       answer sum (least a b F)
         (subst (λ v. IsNormal part v sum × R.◌≤◌ R.𝟘 v) (sym is) near)
@@ -302,9 +302,9 @@ mod _ (y x a b : Float) (a_is : a ≡ size y) (b_is : b ≡ size x) (finite : Is
       let B = above a b F in
       let is = left_angle (val a) (val b) (val x) A B ((on_side B).0 left) in
       let (some, sign, one) = turned_over (val b) (val a) B A in
-      let other = steep (val b / val a) (val a / val b) some sign one in
+      let other = steep_slope (val b / val a) (val a / val b) some sign one in
       answer (M.turned a b half.0 half.1 minus) A
-        (half_turn a b F _
+        (half_turn _ _ _ (slanted a b F) _
           (S.to_≡ (S.lin (S.◌&◌ (S.of_≡ is) (S.of_≡ other)) (reify atom) unfold S.follows in tt)))
 
   pub steep_right : M.Fits b a → lt x zeros ≡ false
@@ -315,8 +315,8 @@ mod _ (y x a b : Float) (a_is : a ≡ size y) (b_is : b ≡ size x) (finite : Is
       let (_, _, (Z, z), _, _, _, _) = turns in
       let is = right_angle (val a) (val b) (val x) B ((on_side B).1 right) in
       let (some, sign, one) = turned_over (val a) (val b) A B in
-      let other = steep (val a / val b) (val b / val a) some sign one in
-      answer (M.turned b a quarter.0 quarter.1 minus) A (quarter_turn b a minus F Z _ (inr (z, is ∙ other)))
+      let other = steep_slope (val a / val b) (val b / val a) some sign one in
+      answer (M.turned b a quarter.0 quarter.1 minus) A (quarter_turn _ _ minus _ (slanted b a F) Z _ (inr (z, is ∙ other)))
 
   pub steep_left : M.Fits b a → lt x zeros ≡ true
       → let sum = M.turned b a quarter.0 quarter.1 M.one in Passes sum → Answer sum.0
@@ -325,7 +325,7 @@ mod _ (y x a b : Float) (a_is : a ≡ size y) (b_is : b ≡ size x) (finite : Is
       let B = least b a F in
       let (_, (O, o), _, _, _, _, _) = turns in
       let is = left_angle (val a) (val b) (val x) A B ((on_side B).0 left) in
-      answer (M.turned b a quarter.0 quarter.1 M.one) A (quarter_turn b a M.one F O _ (inl (o, is)))
+      answer (M.turned b a quarter.0 quarter.1 M.one) A (quarter_turn _ _ M.one _ (slanted b a F) O _ (inl (o, is)))
 
 -- ---- All cases, as the code chooses them
 abbrev pub lesser : Bool → Float → Float → Float

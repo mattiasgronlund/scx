@@ -36,11 +36,11 @@ pub atan_range : (t : ℝ) → 𝟘 ≤ t → In 𝟘 (rat (1571 // 1000)) (atan
 
 atan_range t h = lin (atan_nonneg t h & In-atan t & two_parts) (reify atom) unfold follows in tt
 
-cos-atan : (t : ℝ) → In 𝟘 𝟙 (cos (atan t))
+pub cos-atan : (t : ℝ) → In 𝟘 𝟙 (cos (atan t))
 
 cos-atan t = (≤_of_< _ _ (cos-atan-pos t), (cos_size (atan t)).1)
 
-by_sine : (θ m : ℝ) → θ ≤± whole 2 → sin θ ≤± m → θ ≤± whole 3 * m
+pub by_sine : (θ m : ℝ) → θ ≤± whole 2 → sin θ ≤± m → θ ≤± whole 3 * m
 
 by_sine θ m size h =
     ≤_cases 𝟘 θ (≤±_stable _ _)
