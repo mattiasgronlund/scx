@@ -3,36 +3,28 @@
 //! inside the circle through three, and the orientation of four points in space, as signs
 //! that are exact for every finite double input.
 //!
-//! Each predicate is Shewchuk's adaptive one ("Adaptive Precision Floating-Point Arithmetic
-//! and Fast Robust Geometric Predicates", 1997, `orient2dadapt`, `incircleadapt` and
-//! `orient3dadapt`):
+//! Each predicate has three stages, and each stage returns only a sign that it has proved:
 //!
-//! - **A.** The determinant in floats, its sign returned when it clears the static bound
-//!   (`ccwerrboundA`, `iccerrboundA`, `o3derrboundA`). The bound assumes no product
-//!   underflows. Skip this stage below [`FILTER_FLOOR`], scaled by the possible
-//!   amplification of underflow in an intermediate product.
-//! - **B.** The determinant of the rounded coordinate differences, exactly, in double
-//!   expansions on the stack; its sign when it clears `ccwerrboundB` / `iccerrboundB` /
-//!   `o3derrboundB`, or when every difference was exact.
-//!   Before building expansions for `incircle`, exact differences also
-//!   allow a compensated estimate with a second-order error bound.
-//! - **C.** B plus the differences' first-order rounding errors, against `ccwerrboundC` /
-//!   `iccerrboundC` / `o3derrboundC`.
-//! - **D.** The determinant exactly, in the crate's own expansions, whose terms carry their
-//!   own exponents, so no difference or product rounds, overflows or underflows.
+//! - **Filter.** The determinant in floats, its sign returned when it clears the static bound
+//!   of Shewchuk's adaptive predicates ("Adaptive Precision Floating-Point Arithmetic and Fast
+//!   Robust Geometric Predicates", 1997: `ccwerrboundA`, `iccerrboundA`, `o3derrboundA`). The
+//!   bound assumes no product underflows. Skip this stage below [`FILTER_FLOOR`], scaled by the
+//!   possible amplification of underflow in an intermediate product.
+//! - **Whole numbers.** The coordinates as whole numbers of one power of two, each below `2^60`
+//!   in size, and the determinant exactly, in integers. Almost all near-degenerate inputs of a
+//!   model fit: the last bits of their coordinates are at most 60 places below the largest one.
+//! - **Expansions.** The determinant exactly, in the crate's own expansions, whose terms carry
+//!   their own exponents, so no difference or product rounds, overflows or underflows.
 //!
-//! B and C hold only while no product in them underflows or overflows, so they run only
-//! when every coordinate is zero or of magnitude within `[2^-200, 2^250]` (every
-//! coordinate a model holds); otherwise D decides at once. Each stage returns only a sign
-//! it has proved, so the result is the exact sign, a function of the input bits alone, the
-//! same on every target.
+//! So the result is the exact sign, a function of the input bits alone, the same on every
+//! target.
 //!
 //! An input that is not finite is a caller's bug; the result is then unspecified (never a
 //! panic).
 
 use core::cmp::Ordering;
 
-use crate::eft::{fast_two_sum, two_prod, two_sum};
+use crate::eft::two_sum;
 use crate::expansion::Expansion as X;
 use crate::vector2d::Point2;
 use crate::vector3d::{Point3, Vec3};
@@ -73,12 +65,7 @@ pub fn orient2d(a: Point2, b: Point2, c: Point2) -> Ordering {
             return Ordering::Less;
         }
     }
-    if in_range(&[a, b, c])
-        && let Some(s) = orient2d_adapt(a, b, c, sum)
-    {
-        return s;
-    }
-    orient2d_exact(a, b, c)
+    orient2d_whole(a, b, c).unwrap_or_else(|| orient2d_exact(a, b, c))
 }
 
 /// Orientation of the directed edge `a b` against `q + (ε, ε²)` for
@@ -101,31 +88,13 @@ pub fn orient2d_perturbed(a: Point2, b: Point2, q: Point2) -> Ordering {
     })
 }
 
-/// Stages B and C of [`orient2d`]; `None` when neither proves the sign.
-fn orient2d_adapt(a: Point2, b: Point2, c: Point2, detsum: f64) -> Option<Ordering> {
-    let (acx, bcx) = (a.x - c.x, b.x - c.x);
-    let (acy, bcy) = (a.y - c.y, b.y - c.y);
-    let (l1, l0) = two_prod(acx, bcy);
-    let (r1, r0) = two_prod(acy, bcx);
-    let bb = two_two_diff(l1, l0, r1, r0);
-    let mut det = bb.estimate();
-    let bound = CCW_B * detsum;
-    if det >= bound || -det >= bound {
-        return Some(sgn(det));
-    }
-    let tails = [
-        diff_tail(a.x, c.x, acx),
-        diff_tail(b.x, c.x, bcx),
-        diff_tail(a.y, c.y, acy),
-        diff_tail(b.y, c.y, bcy),
-    ];
-    if tails == [0.0; 4] {
-        return Some(bb.sign());
-    }
-    let [acxt, bcxt, acyt, bcyt] = tails;
-    let bound = CCW_C * detsum + RESULT * det.abs();
-    det += (acx * bcyt + bcy * acxt) - (acy * bcxt + bcx * acyt);
-    (det >= bound || -det >= bound).then(|| sgn(det))
+/// [`orient2d`] in whole numbers, or `None` where the coordinates do not fit.
+#[inline(never)]
+fn orient2d_whole(a: Point2, b: Point2, c: Point2) -> Option<Ordering> {
+    let scale = scale_of(&[a.x, a.y, b.x, b.y, c.x, c.y]);
+    let at = |p: Point2| Some((whole(p.x, scale)?, whole(p.y, scale)?));
+    let ((ax, ay), (bx, by), (cx, cy)) = (at(a)?, at(b)?, at(c)?);
+    Some(mul(ax - cx, by - cy).cmp(&mul(ay - cy, bx - cx)))
 }
 
 /// [`orient2d`] by the exact path alone.
@@ -177,110 +146,34 @@ pub fn incircle(a: Point2, b: Point2, c: Point2, d: Point2) -> Ordering {
     if paired(a.x, b.x, c.x, d.x) && paired(a.y, b.y, c.y, d.y) {
         return Ordering::Equal;
     }
-    if in_range(&[a, b, c, d])
-        && let Some(s) = incircle_adapt(a, b, c, d, permanent)
-    {
-        return s;
-    }
-    incircle_exact(a, b, c, d)
+    incircle_whole(a, b, c, d).unwrap_or_else(|| incircle_exact(a, b, c, d))
 }
 
-/// For exact differences within `in_range`, try a compensated determinant
-/// before building expansions. Write u = EPS and P for the exact permanent.
-/// All intermediate values are multiples of at least 2^-1008 and below
-/// 2^1010 in magnitude. The computed permanent is within a factor two of
-/// P (positive sums and products, at most six roundings on any path).
-///
-/// For each `pair`, let M be the sum of the two product magnitudes.
-/// The exact transforms leave three errors of total magnitude <= 3uM.
-/// Adding them costs < 8u²M, with |high| <= 2M and |low| <= 4uM.
-/// With N the other pair's M, forming a row costs at most, in units of
-/// u²MN, 24 for the two pair errors, 16 for omitting low times low,
-/// and 80 for rounding the correction (terms totalling <= 20uMN,
-/// through at most three operations, relative error < 4u per term).
-///
-/// The row highs are at most 5MN each. The two exact sums of highs
-/// leave errors totalling <= 11uP. With the three row corrections
-/// (<= 21uP together), summing the lows costs at most 128u²P. Before
-/// the last addition rounds the total error is thus below 256u²P.
-/// Even a factor two on that last rounding and on the permanent leaves
-/// room in the test. The caller's floor keeps the threshold normal.
-fn incircle_compensated(a: [f64; 2], b: [f64; 2], c: [f64; 2], permanent: f64) -> Option<Ordering> {
-    let pair = |x, y, z, w| {
-        let (p, pe) = two_prod(x, y);
-        let (q, qe) = two_prod(z, w);
-        let (s, se) = two_sum(p, q);
-        (s, (pe + qe) + se)
-    };
-    let row = |[x, y]: [f64; 2], [u, v]: [f64; 2], [r, s]: [f64; 2]| {
-        let (l, le) = pair(x, x, y, y);
-        let (m, me) = pair(u, s, -v, r);
-        let (h, e) = two_prod(l, m);
-        (h, (le * m + l * me) + e)
-    };
-    let (x, xe) = row(a, b, c);
-    let (y, ye) = row(b, c, a);
-    let (z, ze) = row(c, a, b);
-    let (xy, e) = two_sum(x, y);
-    let (sum, f) = two_sum(xy, z);
-    let det = sum + (((xe + ye) + ze) + (e + f));
-    (det.abs() > (4096.0 * EPS * EPS) * permanent).then(|| sgn(det))
-}
-
-/// Stages B and C of [`incircle`]; `None` when neither proves the sign.
-/// Keep the expansion buffers out of the first filter's stack frame.
+/// [`incircle`] in whole numbers, or `None` where the coordinates do not fit.
 #[inline(never)]
-fn incircle_adapt(a: Point2, b: Point2, c: Point2, d: Point2, permanent: f64) -> Option<Ordering> {
-    let (adx, ady) = (a.x - d.x, a.y - d.y);
-    let (bdx, bdy) = (b.x - d.x, b.y - d.y);
-    let (cdx, cdy) = (c.x - d.x, c.y - d.y);
-    let tails = [
-        diff_tail(a.x, d.x, adx),
-        diff_tail(a.y, d.y, ady),
-        diff_tail(b.x, d.x, bdx),
-        diff_tail(b.y, d.y, bdy),
-        diff_tail(c.x, d.x, cdx),
-        diff_tail(c.y, d.y, cdy),
-    ];
-    // Where both axes have a zero difference, common on rectangular
-    // grids, the expansion is cheap and an exact tie is frequent.
-    if !([adx, bdx, cdx].contains(&0.0) && [ady, bdy, cdy].contains(&0.0))
-        && tails == [0.0; 6]
-        && permanent >= FILTER_FLOOR
-        && let Some(sign) = incircle_compensated([adx, ady], [bdx, bdy], [cdx, cdy], permanent)
-    {
-        return Some(sign);
-    }
-    // `x * (p * q - r * s) * x + y * (...) * y` for one row, exactly.
-    let row = |x: f64, y: f64, p: f64, q: f64, r: f64, s: f64| {
-        let (l1, l0) = two_prod(p, q);
-        let (r1, r0) = two_prod(r, s);
-        let m = two_two_diff(l1, l0, r1, r0);
-        let xx = m.scale::<8>(x).scale::<16>(x);
-        let yy = m.scale::<8>(y).scale::<16>(y);
-        xx.sum::<16, 32>(&yy)
+fn incircle_whole(a: Point2, b: Point2, c: Point2, d: Point2) -> Option<Ordering> {
+    let scale = scale_of(&[a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y]);
+    let (dx, dy) = (whole(d.x, scale)?, whole(d.y, scale)?);
+    let at = |p: Point2| Some((whole(p.x, scale)? - dx, whole(p.y, scale)? - dy));
+    let ((ax, ay), (bx, by), (cx, cy)) = (at(a)?, at(b)?, at(c)?);
+    // `(x * x + y * y) * (p * q - r * s)` for one row, as
+    // `high * 2^124 + mid * 2^62 + low`.
+    let row = |x: i64, y: i64, p: i64, q: i64, r: i64, s: i64| {
+        let (l1, l0) = split(mul(x, x) + mul(y, y));
+        let (m1, m0) = split(mul(p, q) - mul(r, s));
+        (mul(l1, m1), mul(l1, m0) + mul(l0, m1), mul(l0, m0))
     };
-    let adet = row(adx, ady, bdx, cdy, cdx, bdy);
-    let bdet = row(bdx, bdy, cdx, ady, adx, cdy);
-    let cdet = row(cdx, cdy, adx, bdy, bdx, ady);
-    let fin = adet.sum::<32, 64>(&bdet).sum::<32, 96>(&cdet);
-    let mut det = fin.estimate();
-    let bound = ICC_B * permanent;
-    if det >= bound || -det >= bound {
-        return Some(sgn(det));
-    }
-    if tails == [0.0; 6] {
-        return Some(fin.sign());
-    }
-    let [adxt, adyt, bdxt, bdyt, cdxt, cdyt] = tails;
-    let bound = ICC_C * permanent + RESULT * det.abs();
-    det += ((adx * adx + ady * ady) * ((bdx * cdyt + cdy * bdxt) - (bdy * cdxt + cdx * bdyt))
-        + 2.0 * (adx * adxt + ady * adyt) * (bdx * cdy - bdy * cdx))
-        + ((bdx * bdx + bdy * bdy) * ((cdx * adyt + ady * cdxt) - (cdy * adxt + adx * cdyt))
-            + 2.0 * (bdx * bdxt + bdy * bdyt) * (cdx * ady - cdy * adx))
-        + ((cdx * cdx + cdy * cdy) * ((adx * bdyt + bdy * adxt) - (ady * bdxt + bdx * adyt))
-            + 2.0 * (cdx * cdxt + cdy * cdyt) * (adx * bdy - ady * bdx));
-    (det >= bound || -det >= bound).then(|| sgn(det))
+    let (ah, am, al) = row(ax, ay, bx, cy, cx, by);
+    let (bh, bm, bl) = row(bx, by, cx, ay, ax, cy);
+    let (ch, cm, cl) = row(cx, cy, ax, by, bx, ay);
+    let low = al + bl + cl;
+    let mid = am + bm + cm + (low >> 62);
+    let high = ah + bh + ch + (mid >> 62);
+    Some(
+        high.cmp(&0)
+            .then((mid & LOW).cmp(&0))
+            .then((low & LOW).cmp(&0)),
+    )
 }
 
 /// [`incircle`] by the exact path alone.
@@ -325,57 +218,33 @@ pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Ordering {
             return Ordering::Less;
         }
     }
-    if in_range3(&[a, b, c, d])
-        && let Some(s) = orient3d_adapt(a, b, c, d, permanent)
-    {
-        return s;
-    }
-    orient3d_exact(a, b, c, d)
+    orient3d_whole(a, b, c, d).unwrap_or_else(|| orient3d_exact(a, b, c, d))
 }
 
-/// Stages B and C of [`orient3d`]; `None` when neither proves the sign.
-fn orient3d_adapt(a: Point3, b: Point3, c: Point3, d: Point3, permanent: f64) -> Option<Ordering> {
-    let (adx, ady, adz) = (a.x - d.x, a.y - d.y, a.z - d.z);
-    let (bdx, bdy, bdz) = (b.x - d.x, b.y - d.y, b.z - d.z);
-    let (cdx, cdy, cdz) = (c.x - d.x, c.y - d.y, c.z - d.z);
-    // `z * (p * q - r * s)` for one row, exactly.
-    let row = |z: f64, p: f64, q: f64, r: f64, s: f64| {
-        let (l1, l0) = two_prod(p, q);
-        let (r1, r0) = two_prod(r, s);
-        two_two_diff(l1, l0, r1, r0).scale::<8>(z)
+/// [`orient3d`] in whole numbers, or `None` where the coordinates do not fit.
+#[inline(never)]
+fn orient3d_whole(a: Point3, b: Point3, c: Point3, d: Point3) -> Option<Ordering> {
+    let scale = scale_of(&[a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z]);
+    let (dx, dy, dz) = (whole(d.x, scale)?, whole(d.y, scale)?, whole(d.z, scale)?);
+    let at = |p: Point3| {
+        Some((
+            whole(p.x, scale)? - dx,
+            whole(p.y, scale)? - dy,
+            whole(p.z, scale)? - dz,
+        ))
     };
-    let adet = row(adz, bdx, cdy, cdx, bdy);
-    let bdet = row(bdz, cdx, ady, adx, cdy);
-    let cdet = row(cdz, adx, bdy, bdx, ady);
-    let fin = adet.sum::<8, 16>(&bdet).sum::<8, 24>(&cdet);
-    let mut det = fin.estimate();
-    let bound = O3D_B * permanent;
-    if det >= bound || -det >= bound {
-        return Some(sgn(det));
-    }
-    let tails = [
-        diff_tail(a.x, d.x, adx),
-        diff_tail(a.y, d.y, ady),
-        diff_tail(a.z, d.z, adz),
-        diff_tail(b.x, d.x, bdx),
-        diff_tail(b.y, d.y, bdy),
-        diff_tail(b.z, d.z, bdz),
-        diff_tail(c.x, d.x, cdx),
-        diff_tail(c.y, d.y, cdy),
-        diff_tail(c.z, d.z, cdz),
-    ];
-    if tails == [0.0; 9] {
-        return Some(fin.sign());
-    }
-    let [adxt, adyt, adzt, bdxt, bdyt, bdzt, cdxt, cdyt, cdzt] = tails;
-    let bound = O3D_C * permanent + RESULT * det.abs();
-    det += (adz * ((bdx * cdyt + cdy * bdxt) - (bdy * cdxt + cdx * bdyt))
-        + adzt * (bdx * cdy - bdy * cdx))
-        + (bdz * ((cdx * adyt + ady * cdxt) - (cdy * adxt + adx * cdyt))
-            + bdzt * (cdx * ady - cdy * adx))
-        + (cdz * ((adx * bdyt + bdy * adxt) - (ady * bdxt + bdx * adyt))
-            + cdzt * (adx * bdy - ady * bdx));
-    (det >= bound || -det >= bound).then(|| sgn(det))
+    let ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) = (at(a)?, at(b)?, at(c)?);
+    // `z * (p * q - r * s)` for one row, as `high * 2^62 + low`.
+    let row = |z: i64, p: i64, q: i64, r: i64, s: i64| {
+        let (m1, m0) = split(mul(p, q) - mul(r, s));
+        (mul(z, m1), mul(z, m0))
+    };
+    let (ah, al) = row(az, bx, cy, cx, by);
+    let (bh, bl) = row(bz, cx, ay, ax, cy);
+    let (ch, cl) = row(cz, ax, by, bx, ay);
+    let low = al + bl + cl;
+    let high = ah + bh + ch + (low >> 62);
+    Some(high.cmp(&0).then((low & LOW).cmp(&0)))
 }
 
 /// [`orient3d`] by the exact path alone.
@@ -504,181 +373,38 @@ fn sign(x: &X) -> Ordering {
     x.sign().cmp(&0)
 }
 
-/// The sign of a double, zero of either sign `Equal`.
-fn sgn(v: f64) -> Ordering {
-    if v > 0.0 {
-        Ordering::Greater
-    } else if v < 0.0 {
-        Ordering::Less
-    } else {
-        Ordering::Equal
-    }
-}
-
-const CCW_B: f64 = (2.0 + 12.0 * EPS) * EPS;
-const CCW_C: f64 = (9.0 + 64.0 * EPS) * EPS * EPS;
-const ICC_B: f64 = (4.0 + 48.0 * EPS) * EPS;
-const ICC_C: f64 = (44.0 + 576.0 * EPS) * EPS * EPS;
-const O3D_B: f64 = (3.0 + 28.0 * EPS) * EPS;
-const O3D_C: f64 = (26.0 + 288.0 * EPS) * EPS * EPS;
-const RESULT: f64 = (3.0 + 8.0 * EPS) * EPS;
-
-/// Whether every coordinate is zero or within `[2^-200, 2^250]`: then each value stages B
-/// and C form is a multiple of the least coordinate ulp to the fourth (at least `2^-1008`,
-/// normal) and below `2^1010`, so no product or sum in them underflows or overflows.
-fn in_range(points: &[Point2]) -> bool {
-    points
+/// The power of two for [`whole`]: it brings the largest of `v` to a size from `2^59` up to
+/// `2^60`, or less where that is not possible with a finite power.
+fn scale_of(v: &[f64]) -> f64 {
+    const TOP: u64 = 59;
+    let most = v
         .iter()
-        .all(|p| in_range_value(p.x) && in_range_value(p.y))
+        .fold(TOP << 52, |m, x| m.max(x.to_bits() & (0x7ff << 52)));
+    f64::from_bits(((2 * 1023 + TOP) << 52) - most)
 }
 
-/// [`in_range`] for points in space: stage B and C of [`orient3d`] multiply three
-/// differences, each value a multiple of the least ulp cubed and below `2^755`.
-fn in_range3(points: &[Point3]) -> bool {
-    points
-        .iter()
-        .all(|p| in_range_value(p.x) && in_range_value(p.y) && in_range_value(p.z))
+/// `x * scale` where it is a whole number, for a `scale` from [`scale_of`]: exact, and below
+/// `2^60` in size. A product that is not a whole number, that underflows or that is not finite
+/// gives `None`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn whole(x: f64, scale: f64) -> Option<i64> {
+    let w = x * scale;
+    let n = w as i64;
+    (n as f64 == w && (n != 0 || x == 0.0)).then_some(n)
 }
 
-/// Whether `v` is zero or of magnitude within `[2^-200, 2^250]`.
-fn in_range_value(v: f64) -> bool {
-    const LO: f64 = 6.223_015_277_861_142e-61; // 2^-200
-    const HI: f64 = 1.809_251_394_333_065_6e75; // 2^250
-    v == 0.0 || (LO..=HI).contains(&v.abs())
+/// The 62 low bits.
+const LOW: i128 = (1 << 62) - 1;
+
+/// `(high, low)` with `m = high * 2^62 + low` and `0 <= low < 2^62`. In the whole-number
+/// stages `m` is a sum of two products of differences, below `2^123` in size.
+#[allow(clippy::cast_possible_truncation)]
+fn split(m: i128) -> (i64, i64) {
+    ((m >> 62) as i64, (m & LOW) as i64)
 }
 
-/// The rounding error of `x = fl(a - b)`.
-fn diff_tail(a: f64, b: f64, x: f64) -> f64 {
-    let bv = a - x;
-    let av = x + bv;
-    (a - av) + (bv - b)
-}
-
-/// `(a1 + a0) - (b1 + b0)` exactly, as four terms (Shewchuk's `Two_Two_Diff`).
-fn two_two_diff(a1: f64, a0: f64, b1: f64, b0: f64) -> Dx<4> {
-    let (i, x0) = two_sum(a0, -b0);
-    let (j, z) = two_sum(a1, i);
-    let (i, x1) = two_sum(z, -b1);
-    let (x3, x2) = two_sum(j, i);
-    Dx {
-        t: [x0, x1, x2, x3],
-        n: 4,
-    }
-}
-
-/// A double expansion of at most `N` terms on the stack: nonoverlapping, in increasing
-/// magnitude, zeros dropped (but for a lone zero), as Shewchuk's routines keep them.
-#[derive(Clone, Copy)]
-struct Dx<const N: usize> {
-    t: [f64; N],
-    n: usize,
-}
-
-impl<const N: usize> Dx<N> {
-    fn terms(&self) -> &[f64] {
-        &self.t[..self.n]
-    }
-
-    fn estimate(&self) -> f64 {
-        self.terms().iter().sum()
-    }
-
-    /// The exact sign: the largest term's.
-    fn sign(&self) -> Ordering {
-        self.terms()
-            .iter()
-            .rev()
-            .find(|&&v| v != 0.0)
-            .map_or(Ordering::Equal, |&v| sgn(v))
-    }
-
-    fn new<const M: usize>() -> Dx<M> {
-        Dx { t: [0.0; M], n: 0 }
-    }
-
-    /// Appends `v`; the callers' `M` bounds make room for every term.
-    fn push(&mut self, v: f64) {
-        if let Some(slot) = self.t.get_mut(self.n) {
-            *slot = v;
-            self.n += 1;
-        }
-    }
-
-    /// Appends `v` unless it is zero.
-    fn push_nonzero(&mut self, v: f64) {
-        if v != 0.0 {
-            self.push(v);
-        }
-    }
-
-    /// `self * b` (`scale_expansion_zeroelim`); `M >= 2 N`.
-    fn scale<const M: usize>(&self, b: f64) -> Dx<M> {
-        let mut h = Self::new::<M>();
-        let e = self.terms();
-        let Some((&first, rest)) = e.split_first() else {
-            return h;
-        };
-        let (mut q, hh) = two_prod(first, b);
-        h.push_nonzero(hh);
-        for &ei in rest {
-            let (p1, p0) = two_prod(ei, b);
-            let (sum, hh) = two_sum(q, p0);
-            h.push_nonzero(hh);
-            let (nq, hh) = fast_two_sum(p1, sum);
-            h.push_nonzero(hh);
-            q = nq;
-        }
-        if q != 0.0 || h.n == 0 {
-            h.push(q);
-        }
-        h
-    }
-
-    /// `self + f` (`fast_expansion_sum_zeroelim`); `M >= N + K`.
-    fn sum<const K: usize, const M: usize>(&self, f: &Dx<K>) -> Dx<M> {
-        let mut h = Self::new::<M>();
-        let (e, f) = (self.terms(), f.terms());
-        let (mut ei, mut fi) = (0, 0);
-        // The next term of smaller magnitude.
-        let take = |ei: &mut usize, fi: &mut usize| -> f64 {
-            match (e.get(*ei), f.get(*fi)) {
-                (Some(&en), Some(&fn_)) if (fn_ > en) == (fn_ > -en) => {
-                    *ei += 1;
-                    en
-                }
-                (Some(&en), None) => {
-                    *ei += 1;
-                    en
-                }
-                (_, Some(&fn_)) => {
-                    *fi += 1;
-                    fn_
-                }
-                (None, None) => 0.0,
-            }
-        };
-        if e.is_empty() && f.is_empty() {
-            return h;
-        }
-        let mut q = take(&mut ei, &mut fi);
-        let mut first = true;
-        while ei < e.len() || fi < f.len() {
-            let both = ei < e.len() && fi < f.len();
-            let next = take(&mut ei, &mut fi);
-            let (nq, hh) = if first && both {
-                fast_two_sum(next, q)
-            } else {
-                two_sum(q, next)
-            };
-            first = false;
-            h.push_nonzero(hh);
-            q = nq;
-        }
-        if q != 0.0 || h.n == 0 {
-            h.push(q);
-        }
-        h
-    }
+fn mul(a: i64, b: i64) -> i128 {
+    i128::from(a) * i128::from(b)
 }
 
 #[cfg(test)]
@@ -689,6 +415,16 @@ mod tests {
 
     fn p(x: f64, y: f64) -> Point2 {
         Point2::new(x, y)
+    }
+
+    /// `2^k` for a normal double.
+    fn pow2(k: i32) -> f64 {
+        f64::from_bits(((1023 + k) as u64) << 52)
+    }
+
+    /// The sign of a double, zero of either sign `Equal`.
+    fn sgn(v: f64) -> Ordering {
+        (v > 0.0).cmp(&(v < 0.0))
     }
 
     #[test]
@@ -800,20 +536,96 @@ mod tests {
         assert_eq!(incircle(sq[0], sq[1], sq[2], prev), Ordering::Greater);
     }
 
-    /// Four points on one circle. All differences from d are exact
-    /// even one ulp to either side. Each component is smaller than 9,
-    /// so 3 * (2 * 9^2)^2 bounds the permanent.
+    /// Four points on one circle, and the last one moved one ulp to either side.
     #[test]
-    fn a_compensated_circle_defers_the_tie_and_separates_its_neighbours() {
+    fn whole_numbers_decide_a_tie_and_its_neighbours() {
         let (a, b, c) = (p(19.0, 20.0), p(12.0, 19.0), p(13.0, 12.0));
         for x in [20.0_f64.next_down(), 20.0, 20.0_f64.next_up()] {
             let d = p(x, 13.0);
-            let delta = |q: Point2| [q.x - d.x, q.y - d.y];
-            let got = incircle_compensated(delta(a), delta(b), delta(c), 80_000.0);
             let want = incircle_exact(a, b, c, d);
-            assert_eq!(got, (want != Ordering::Equal).then_some(want));
-            assert_eq!(incircle(a, b, c, d), want);
+            assert_eq!(want == Ordering::Equal, x == 20.0);
+            assert_eq!(incircle_whole(a, b, c, d), Some(want));
         }
+    }
+
+    /// Determinants of 1 and 2 with a coordinate of `2^59`: only the low bits hold the sign.
+    #[test]
+    fn whole_numbers_keep_the_low_bits_of_a_determinant() {
+        let far = pow2(59);
+        for (y, want) in [
+            (1.0, Ordering::Less),
+            (0.0, Ordering::Equal),
+            (-1.0, Ordering::Greater),
+        ] {
+            let got = incircle_whole(p(1.0, 0.0), p(2.0, 0.0), p(far, y), p(0.0, 0.0));
+            assert_eq!(got, Some(want));
+            let (a, b, o) = (q3(1.0, 0.0, 0.0), q3(0.0, 1.0, 0.0), q3(0.0, 0.0, 0.0));
+            assert_eq!(orient3d_whole(b, a, q3(far, 0.0, y), o), Some(want));
+            assert_eq!(
+                orient2d_whole(p(far, y), p(1.0, 0.0), p(0.0, 0.0)),
+                Some(want)
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_number_is_exact_or_refused() {
+        let scale = scale_of(&[1.5, -3.0]);
+        assert_eq!(scale, pow2(58));
+        assert_eq!(whole(-3.0, scale), Some(-3 << 58));
+        assert_eq!(whole(pow2(-58), scale), Some(1));
+        assert_eq!(whole(pow2(-59), scale), None);
+        assert_eq!(whole(-0.0, scale), Some(0));
+        // A product that underflows to zero is not zero.
+        let large = scale_of(&[f64::MAX]);
+        assert_eq!(whole(f64::MAX, large), Some(((1 << 53) - 1) << 7));
+        assert_eq!(whole(f64::MIN_POSITIVE, large), None);
+        assert_eq!(whole(f64::from_bits(1), large), None);
+        // The scale stays finite for small values.
+        let small = scale_of(&[f64::from_bits(1), 0.0]);
+        assert_eq!(small, pow2(1023));
+        assert_eq!(whole(f64::from_bits(1), small), None);
+        assert_eq!(whole(pow2(-1000), small), Some(1 << 23));
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(whole(bad, scale_of(&[bad, 1.0])), None);
+        }
+    }
+
+    /// Whole numbers up to the largest size, where the partial sums are the largest too, and
+    /// coordinates of each spread around the limit of 60 places.
+    #[test]
+    fn whole_numbers_agree_with_the_exact_path_up_to_their_limit() {
+        let mut rng = Rng::new(0x0060_b175);
+        let mut fits = [0_usize; 3];
+        for k in 0..20_000_i32 {
+            let unit = pow2(k % 1900 - 950);
+            let mut g = || {
+                let most = if rng.next_f64() < 0.5 {
+                    1.0
+                } else {
+                    rng.next_f64()
+                };
+                // From 53 bits at the top down to a last bit that is 62 places below it.
+                let size = pow2(-((rng.next_u64() % 10) as i32));
+                let v = most.next_down() * size * unit;
+                if rng.next_f64() < 0.5 { v } else { -v }
+            };
+            let q: [Point3; 4] = [0; 4].map(|_| q3(g(), g(), g()));
+            let [a, b, c, d] = q.map(|q| p(q.x, q.y));
+            let answers = [
+                (orient2d_whole(a, b, c), orient2d_exact(a, b, c)),
+                (incircle_whole(a, b, c, d), incircle_exact(a, b, c, d)),
+                (
+                    orient3d_whole(q[0], q[1], q[2], q[3]),
+                    orient3d_exact(q[0], q[1], q[2], q[3]),
+                ),
+            ];
+            for ((got, want), n) in answers.into_iter().zip(&mut fits) {
+                assert!(got.is_none_or(|got| got == want), "{q:?}");
+                *n += usize::from(got.is_some());
+            }
+        }
+        assert!(fits.iter().all(|n| (2_000..18_000).contains(n)), "{fits:?}");
     }
 
     #[test]
@@ -841,7 +653,7 @@ mod tests {
     #[test]
     fn the_adaptive_stages_agree_with_the_exact_path_near_degeneracy() {
         // Points rounded onto a circle and a line about the origin: the float determinants
-        // are noise and the differences inexact, so stages B and C decide some.
+        // are noise and the differences inexact, so the exact stages decide.
         let mut rng = Rng::new(0xc1c1e);
         let (cx, cy, r) = (0.3, -0.7, 50.0);
         let on_circle = |t: f64| p(cx + r * crate::fmath::cos(t), cy + r * crate::fmath::sin(t));
@@ -958,7 +770,7 @@ mod tests {
     #[test]
     fn orient3d_is_exact_near_coplanar_points_off_the_lattice() {
         // Points rounded onto the plane x + 2y - 3z = 1 far from the origin: the float
-        // determinant is noise, the differences inexact, so stages B, C and D decide.
+        // determinant is noise, the differences inexact, so the exact stages decide.
         let mut rng = Rng::new(0x9_1a4e);
         let on = |u: f64, v: f64| q3(1e3 + u, 1e3 + v, (1e3 + u + 2.0 * (1e3 + v) - 1.0) / 3.0);
         for _ in 0..20_000 {
