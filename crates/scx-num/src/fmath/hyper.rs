@@ -1,7 +1,8 @@
 // Written for solidcorex. Apache-2.0.
 //! `sinh`, `cosh`, both at once, `tanh` and `e^x - 1`, from the double-double exponential;
 //! near zero, from their series. They take the arguments that the fast paths in `hyper_fast`
-//! leave. `asinh`, `acosh` and `atanh`, from the double-double `ln(1 + t)`.
+//! leave. `asinh`, `acosh` and `atanh`, from the double-double `ln(1 + t)`, for the arguments that
+//! the fast paths in `hyper_inverse` leave.
 
 use super::accurate;
 use super::dd::{self, round_ball_or, round_or, round_scaled_or};
@@ -251,8 +252,10 @@ fn far(a: f64, sign: f64) -> (f64, f64) {
     fast_two_sum(h, l + sign * 0.25 / a / a)
 }
 
-/// `asinh(x)`.
-pub(super) fn asinh(x: f64) -> f64 {
+/// `asinh(x)` where the rounding test of the fast path fails, and for the arguments that it does
+/// not take.
+#[inline(never)]
+pub(super) fn asinh_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
@@ -275,8 +278,9 @@ pub(super) fn asinh(x: f64) -> f64 {
     round_or(h, l, LN_1P_ERR, || accurate::asinh(a)).copysign(x)
 }
 
-/// `acosh(x)`.
-pub(super) fn acosh(x: f64) -> f64 {
+/// `acosh(x)`, as [`asinh_rare`].
+#[inline(never)]
+pub(super) fn acosh_rare(x: f64) -> f64 {
     if x.is_nan() || x < 1.0 {
         return f64::NAN;
     }
@@ -298,8 +302,9 @@ pub(super) fn acosh(x: f64) -> f64 {
     round_or(h, l, LN_1P_ERR, || accurate::acosh(x))
 }
 
-/// `atanh(x)`.
-pub(super) fn atanh(x: f64) -> f64 {
+/// `atanh(x)`, as [`asinh_rare`].
+#[inline(never)]
+pub(super) fn atanh_rare(x: f64) -> f64 {
     let a = x.abs();
     if x.is_nan() || a > 1.0 {
         return f64::NAN;

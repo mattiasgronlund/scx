@@ -190,6 +190,7 @@ LOG = Unit(
     name="log",
     rust={
         "log": f"{FMATH}/log.rs",
+        "hyper_inverse": f"{FMATH}/hyper_inverse.rs",
         "ln_table": f"{FMATH}/ln_table.rs",
         "tables": f"{FMATH}/tables.rs",
         "dd": f"{FMATH}/dd.rs",
@@ -207,6 +208,10 @@ LOG = Unit(
         ("lib", "log10"): "log",
         ("lib", "two_sum"): "eft",
         ("lib", "ln_1p"): "log",
+        ("lib", "of_root"): "hyper_inverse",
+        ("lib", "asinh"): "hyper_inverse",
+        ("lib", "acosh"): "hyper_inverse",
+        ("lib", "atanh"): "hyper_inverse",
     },
     imports={
         "log": {
@@ -217,11 +222,23 @@ LOG = Unit(
             "LN_PARTS": "super::ln_table",
             "LN2_HI42": "super::tables",
             "LN2_LO42": "super::tables",
-        }
+        },
+        "hyper_inverse": {
+            "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
+            "two_sum": "crate::eft",
+            "fast_ln": "super::log",
+            "asinh_rare": "super::hyper",
+            "acosh_rare": "super::hyper",
+            "atanh_rare": "super::hyper",
+        },
     },
     fixed={
         ("dd", "at"): AT_TEXT,
         ("eft", "fma"): FMA_TEXT,
+        ("mod", "asinh"): "fn asinh(x: f64) -> f64 { hyper_inverse::asinh(x) }",
+        ("mod", "acosh"): "fn acosh(x: f64) -> f64 { hyper_inverse::acosh(x) }",
+        ("mod", "atanh"): "fn atanh(x: f64) -> f64 { hyper_inverse::atanh(x) }",
         ("mod", "ln"): "fn ln(x: f64) -> f64 { log::ln(x) }",
         ("mod", "log2"): "fn log2(x: f64) -> f64 { log::log2(x) }",
         ("mod", "log10"): "fn log10(x: f64) -> f64 { log::log10(x) }",
@@ -237,6 +254,13 @@ LOG = Unit(
         " { if x.is_nan() { return f64::NAN; } if x < 0.0 { return f64::NAN; } x.log10_nearest() }",
         ("lib", "ln_1p_rare"): "fn ln_1p_rare(x: f64) -> f64"
         " { if x.is_nan() { return f64::NAN; } if x < -1.0 { return f64::NAN; } x.ln_1p_nearest() }",
+        ("lib", "asinh_rare"): "fn asinh_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.asinh_nearest() }",
+        ("lib", "acosh_rare"): "fn acosh_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } if x < 1.0 { return f64::NAN; } x.acosh_nearest() }",
+        ("lib", "atanh_rare"): "fn atanh_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } if x < -1.0 { return f64::NAN; }"
+        " if x > 1.0 { return f64::NAN; } x.atanh_nearest() }",
     },
     heads={
         "lib": "mod tables; use core::num::MaybeNan; use tables::LN_PARTS; type Real = MaybeNan<f64>;",
@@ -247,6 +271,8 @@ LOG = Unit(
     not_proved=(
         "of the logarithms, the Rust `ln_rare`, `log2_rare`, `log10_rare` and `ln_1p_rare`: `split`,"
         " `round_log`, `ln_1p_dd` and `accurate.rs` (Rattle's copies call its own proved `ln_nearest` and so on)",
+        "of `asinh`, `acosh` and `atanh`, the Rust `asinh_rare`, `acosh_rare` and `atanh_rare` in `hyper.rs`,"
+        " with `accurate.rs` (Rattle's copies call its own proved `asinh_nearest` and so on)",
     ),
 )
 

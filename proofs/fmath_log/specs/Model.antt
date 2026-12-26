@@ -1,14 +1,16 @@
 -- What the code computes, operation by operation.
 use Prim.Native.Nat as N
 from Prim.Native.Nat use ℕ, ◌^◌
-from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, to_bits, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, sqrt, to_bits, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 pub from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
 from Rattle.core.specs.Numbers.Elementary.Models.QuarterTurns use at_or
 from Rattle.fmath_log.specs.Tables use ln_parts
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, canonicalize
+from RattleFloats.Value use IsFinite
 from RattleIntegers.Integer use pos
 from std.List use []
+from std.Path use ◌≡◌
 
 abbrev pub fast_two_sum : (a b : Float) → Float × Float
 fast_two_sum a b = let s = a + b in (s, b - (s - a))
@@ -113,3 +115,43 @@ abbrev pub fast_ln_1p : Float → Float × Float
 fast_ln_1p x =
     let sum = two_sum one x in
     let y = fast_ln (to_bits sum.0) in fast_two_sum y.0 (y.1 + sum.1 / sum.0)
+
+-- ln (a + sqrt (t + rest)), for a rest that is small beside t
+abbrev pub root_rest : (t rest r : Float) → Float
+root_rest t rest r =
+    let q = r * r in (t - q - two_prod_err r r q + rest) * half_of_one / r
+
+abbrev pub of_root : (a t rest : Float) → Float × Float
+of_root a t rest =
+    let r = sqrt t in
+    let sum = two_sum a r in
+    let y = fast_ln (to_bits sum.0) in
+    fast_two_sum y.0 (y.1 + (sum.1 + root_rest t rest r) / sum.0)
+
+-- The bits of a NaN are not known, so the sum has to be finite.
+abbrev pub IsRoot : (a t rest : Float) → Float × Float → Type 0
+IsRoot a t rest result = IsFinite (two_sum a (sqrt t)).0 → result ≡ of_root a t rest
+
+abbrev pub fast_asinh : Float → Float × Float
+fast_asinh a =
+    let p = a * a in
+    let sum = two_sum p one in of_root a sum.0 (sum.1 + two_prod_err a a p)
+
+abbrev pub fast_acosh : Float → Float × Float
+fast_acosh a =
+    let p = a * a in
+    let sum = two_sum p (neg one) in of_root a sum.0 (sum.1 + two_prod_err a a p)
+
+-- half of ln ((1 + a) / (1 - a))
+abbrev pub ratio_rest : (p pe q qe r : Float) → Float
+ratio_rest p pe q qe r =
+    let m = r * q in p - m - two_prod_err r q m + (pe - r * qe)
+
+abbrev pub fast_atanh : Float → Float × Float
+fast_atanh a =
+    let above = two_sum one a in
+    let below = two_sum one (neg a) in
+    let r = above.0 / below.0 in
+    let y = fast_ln (to_bits r) in
+    fast_two_sum (y.0 * half_of_one)
+      ((y.1 + ratio_rest above.0 above.1 below.0 below.1 r / above.0) * half_of_one)

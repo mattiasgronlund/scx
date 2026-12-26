@@ -172,6 +172,15 @@ above 0. A copy in Rattle is proved, with `ln` (`proofs/fmath_log`). The text ab
   term is below `2^-106`, and `|ln(s)|` is above `1/600`, so the same test holds. It is proved in the same
   crate. The path takes `|x|` from `2^-7` to `2^1000`. Below that, the series of `ln_1p_dd` is faster, and
   `ln_1p_rare` has it.
+- **`asinh`, `acosh`, `atanh`** (12-26, `hyper_inverse.rs`) take one logarithm of a pair `s + e` in the
+  same way. All three are proved in the same crate. The rows of §4.2a now hold for their `*_rare` functions.
+  - `asinh a` and `acosh a` are `ln(a + sqrt(W))` with `W = a^2 + 1` or `a^2 - 1`. The root is `r + c`, where
+    `c` is the rest `W - r^2` divided by `2r`. Its error is below `2^-86`, and `|c| <= 2^-43 r`. The next term
+    of the logarithm is below `2^-83`, and the result is above `2^-14`.
+  - `asinh` takes `|x|` from `2^-12`, and `acosh` takes `x` from `1 + 2^-10`: nearer to 1, `a^2` is too large
+    beside `W`. Both stop at `2^400`.
+  - `atanh a` is half of `ln((1 + a)/(1 - a))`. Both sums are exact pairs. The error of the quotient and of
+    the next term is below `2^-94`. It takes `|x|` from `2^-7`; below that, the old series is as fast.
 
 ### 4.2a `exp_m1`, `ln_1p`, `log`, `asinh`, `acosh`, `atanh` (12-22, PF5073)
 

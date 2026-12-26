@@ -1,6 +1,6 @@
-//! `ln`, `log2`, `log10` and `ln_1p` of solidcorex's `fmath`, with a proof that they are correctly rounded.
+//! `ln`, `log2`, `log10`, `ln_1p`, `asinh`, `acosh` and `atanh` of solidcorex's `fmath`, with a proof that they are correctly rounded.
 //!
-//! The functions follow `fmath/log` of the Rust crate line by line. `Real` is an `f64`
+//! The functions follow `fmath/log` and `fmath/hyper_inverse` of the Rust crate line by line. `Real` is an `f64`
 //! whose operations need no proof that they give no NaN.
 
 mod tables;
@@ -251,4 +251,131 @@ fn ln_1p_rare(x: f64) -> f64
         return f64::NAN;
     }
     x.ln_1p_nearest()
+}
+
+/// `2^-12`.
+const LEAST_SINH: Real = 0.000244140625;
+/// `1 + 2^-10`.
+const LEAST_COSH: Real = 1.0009765625;
+/// `2^-7`.
+const LEAST_TANH: Real = 0.0078125;
+/// `2^400`.
+const LARGEST: Real = MaybeNan::new(f64::from_bits(0x58f0_0000_0000_0000));
+
+/// `ln(a + sqrt(t + rest))`, for a `rest` that is small beside `t`.
+#[total]
+#[inline]
+fn of_root(a: Real, t: Real, rest: Real) -> (Real, Real)
+    ensures { specs.model.IsRoot a t rest result }
+{
+    let r = t.sqrt();
+    let q = r * r;
+    let c = (((t - q) - two_prod_err(r, r, q)) + rest) * HALF / r;
+    let (s, e) = two_sum(a, r);
+    let (h, l) = fast_ln(s.to_bits());
+    fast_two_sum(h, l + (e + c) / s)
+}
+
+/// The inverse hyperbolic sine, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn asinh(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.asinh x) result }
+{
+    let a = Real::new(x).abs();
+    if LEAST_SINH <= a && a <= LARGEST {
+        let p = a * a;
+        let (t, te) = two_sum(p, ONE);
+        let (h, l) = of_root(a, t, te + two_prod_err(a, a, p));
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.copysign(x).to_bits());
+        }
+    }
+    asinh_rare(x)
+}
+
+/// The inverse hyperbolic cosine, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn acosh(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.acosh x) result }
+{
+    let z = Real::new(x);
+    if LEAST_COSH <= z && z <= LARGEST {
+        let p = z * z;
+        let (t, te) = two_sum(p, -ONE);
+        let (h, l) = of_root(z, t, te + two_prod_err(z, z, p));
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.to_bits());
+        }
+    }
+    acosh_rare(x)
+}
+
+/// The inverse hyperbolic tangent, the nearest `f64` for all arguments: half of
+/// `ln((1 + a)/(1 - a))`, `a = |x|`.
+#[total]
+#[inline]
+pub fn atanh(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.atanh x) result }
+{
+    let a = Real::new(x).abs();
+    if LEAST_TANH <= a && a < ONE {
+        let (p, pe) = two_sum(ONE, a);
+        let (q, qe) = two_sum(ONE, -a);
+        let r = p / q;
+        let m = r * q;
+        let rest = ((p - m) - two_prod_err(r, q, m)) + (pe - r * qe);
+        let (h, l) = fast_ln(r.to_bits());
+        let (h, l) = fast_two_sum(h * HALF, (l + rest / p) * HALF);
+        if h + l * CLEAR == h {
+            return f64::from_bits(h.copysign(x).to_bits());
+        }
+    }
+    atanh_rare(x)
+}
+
+/// [`asinh`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn asinh_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.asinh x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.asinh_nearest()
+}
+
+/// [`acosh`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn acosh_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.acosh x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x < 1.0 {
+        return f64::NAN;
+    }
+    x.acosh_nearest()
+}
+
+/// [`atanh`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn atanh_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.atanh x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    if x < -1.0 {
+        return f64::NAN;
+    }
+    if x > 1.0 {
+        return f64::NAN;
+    }
+    x.atanh_nearest()
 }

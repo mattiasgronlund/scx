@@ -6,7 +6,12 @@ mod Cube
 mod Wide
 mod Times
 mod Top
+mod Near
+mod Roots
+mod Ratio
+mod Area
 mod Plus
+pub mod AreaGoals
 from Rattle.fmath_shared.specs.Lookup use in_table, masked_part, masked_word
 from Rattle.fmath_log.crate.proofs.Top use decided, ln_estimate, log10_estimate, log2_estimate, of_nan
 use Rattle.core.specs.Numbers.Elementary.Functions as Functions
@@ -17,6 +22,9 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.fmath_log.crate.proofs.Plus use below_nan, own_word, plus_answer, sum_finite
 from Rattle.fmath_log.crate.proofs.Top use same_unless_nan
 from RattleFloats.Ieee use canonicalize
+pub from Rattle.fmath_log.crate.proofs.AreaGoals use
+    of_root-returns, asinh-returns-then-h-h, acosh-returns-then-h-h, atanh-returns-then-h-h,
+    acosh_rare-returns-then-x-lt, atanh_rare-returns-then-x-lt, atanh_rare-returns-then-x-gt
 from Rattle.fmath_log.crate.needs use
     fast_ln-returns-goal, ln-returns-goal, ln-returns-then-h-h-goal,
     ln_rare-returns-goal, ln_rare-returns-then-is_nan-goal, log2-returns-goal,

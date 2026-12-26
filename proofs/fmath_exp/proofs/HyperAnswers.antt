@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌^◌
 from Rattle.fmath_exp.crate.proofs.Hyper use
     Found, cosine_is, down, found, less_pair, more_pair, over, sine_is, tangent_is, under
 use Rattle.fmath_exp.crate.proofs.Odd as Odd
-from Rattle.fmath_exp.crate.proofs.Odd use Passes, decides, even, odd, plainly
+from Rattle.fmath_exp.crate.proofs.Odd use Passes, decides
 from Rattle.fmath_exp.crate.proofs.Powers use values
 from Rattle.fmath_exp.crate.proofs.Scaled use fl_power, power
 from Rattle.fmath_exp.crate.proofs.Top use same_unless_nan
@@ -17,6 +17,8 @@ from Rattle.core.specs.Lemmas.Numbers.Elementary.Hyperbolic use
 from Rattle.core.specs.Numbers.Elementary.Functions use cosh, exp_m1, sinh, tanh
 from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, neg as negᶠ, ◌*◌ as ◌*ᶠ◌
 from Rattle.fmath_shared.specs.About use within_size
+from Rattle.fmath_shared.specs.Odd use even, odd, plainly
+use Rattle.fmath_shared.specs.Odd as Shared
 from Rattle.fmath_shared.specs.Pairs use IsNormal
 from Rattle.fmath_shared.specs.Quotient use part
 from Rattle.fmath_shared.specs.Signs use in_the_range, nonneg, not-T, size, true-T
@@ -121,7 +123,7 @@ mod _ (x a h l : Float) (e : ℤ) (is : a ≡ size x) (own : T (fits binary64 a)
       (good.finite,
         odd sinh (λ s. It.exactly (inf s)) sinh-neg x sum.0 X
           (λ k. lin (k & some & ap val is) (reify atom) unfold follows in tt)
-          (subst (λ q. Odd.Found (sinh (rat (val q))) sum.0) is good))
+          (subst (λ q. Shared.Found (sinh (rat (val q))) sum.0) is good))
 
   pub cosine_answer : (sum : Float × Float)
       → le a most ≡ true
@@ -201,7 +203,7 @@ tangent_answer x a b h l e sum is own double large small near same test =
     (good.finite,
       odd tanh It.one_of tanh-neg x sum.0 X
         (λ k. lin (k & some & ap val is) (reify atom) unfold follows in tt)
-        (subst (λ q. Odd.Found (tanh (rat (val q))) sum.0) is good))
+        (subst (λ q. Shared.Found (tanh (rat (val q))) sum.0) is good))
 
 -- ---- `e^x - 1`
 abbrev pub split : Bool → (h l : Float) → ℤ → Float × Float

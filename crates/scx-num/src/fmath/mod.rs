@@ -24,7 +24,8 @@
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
 //! `log2`, `log10`, `ln_1p`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`,
-//! `sinh`, `cosh`, `sinh_cosh`, `tanh` and `exp_m1`, whose rare paths in Rust have no proof there.
+//! `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh` and `atanh`, whose rare paths
+//! in Rust have no proof there.
 //! `docs/research/70-fmath-correct-rounding.md` holds the design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
@@ -100,8 +101,8 @@
 //! 114, `hypot` 188 to 179, `powf` 444 to 466, `powi` 351 to 368.
 //!
 //! Some functions have new fast paths since. MEASURED 2026-12-25 and 2026-12-26 on a Ryzen 9
-//! 3900X, one core pinned, 4,096 random inputs in `[-10, 10]` (logarithms: `[0, 20]`; `asin`
-//! and `acos`: `[-1, 1]`), best of 200 passes, in ns before and after, for calls that each wait
+//! 3900X, one core pinned, 4,096 random inputs in `[-10, 10]` (logarithms: `[0, 20]`; `asin`,
+//! `acos` and `atanh`: `[-1, 1]`; `acosh`: `[1, 20]`), best of 200 passes, in ns before and after, for calls that each wait
 //! for the one before and for independent calls. The targets are the default x86-64 one and
 //! `wasm32-wasip1` under wasmtime 49:
 //!
@@ -128,11 +129,15 @@
 //! | `sinh_cosh` | 52.2 to 31.6 | 44.3 to 25.5 | 62.1 to 34.7 | 51.7 to 27.4 |
 //! | `tanh` | 55.4 to 31.1 | 41.3 to 20.2 | 62.1 to 35.6 | 47.1 to 25.4 |
 //! | `exp_m1` | 37.8 to 22.9 | 25.2 to 13.5 | 41.9 to 22.7 | 27.7 to 15.5 |
+//! | `asinh` | 77.1 to 28.7 | 63.9 to 20.2 | 90.7 to 33.9 | 76.0 to 21.2 |
+//! | `acosh` | 61.5 to 25.9 | 49.7 to 18.1 | 74.8 to 34.5 | 60.3 to 22.4 |
+//! | `atanh` | 61.5 to 27.0 | 50.0 to 17.7 | 78.0 to 32.1 | 68.5 to 22.3 |
 //!
-//! Above 40 (`tanh`: above 20), the last five take their old paths. That costs the same as before on x86-64. On
+//! Above 40 (`tanh`: above 20), `sinh` to `exp_m1` take their old paths. That costs the same as before on x86-64. On
 //! wasm32, `sinh` is slower there (34.9 to 46.7 waiting, 24.2 to 34.9 independent), and so is
-//! `exp_m1` (36.3 to 45.0, 24.1 to 34.5). The cause is not known. Below `2^-7`, `ln_1p` takes its
-//! old path, and the test for that costs up to 0.8 ns.
+//! `exp_m1` (36.3 to 45.0, 24.1 to 34.5). The cause is not known. Below `2^-7`, `ln_1p` and
+//! `atanh` take their old paths, and the test for that costs up to 0.8 ns and 2.5 ns. `asinh`
+//! above `2^400` costs up to 1.7 ns more.
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -163,6 +168,7 @@ mod fast_check;
 mod gamma;
 mod hyper;
 mod hyper_fast;
+mod hyper_inverse;
 mod inverse;
 mod ln_table;
 mod log;
@@ -384,23 +390,22 @@ pub fn tanh(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn asinh(x: f64) -> f64 {
-    hyper::asinh(x)
+    hyper_inverse::asinh(x)
 }
 
 /// The inverse hyperbolic cosine (NaN below 1).
 #[inline]
 #[must_use]
 pub fn acosh(x: f64) -> f64 {
-    hyper::acosh(x)
+    hyper_inverse::acosh(x)
 }
 
 /// The inverse hyperbolic tangent (NaN outside `[-1, 1]`).
 #[inline]
 #[must_use]
 pub fn atanh(x: f64) -> f64 {
-    hyper::atanh(x)
+    hyper_inverse::atanh(x)
 }
-
 /// `sqrt(x^2 + y^2)`, without overflow or underflow on the way.
 #[inline]
 #[must_use]

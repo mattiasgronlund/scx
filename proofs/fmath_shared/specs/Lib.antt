@@ -20,6 +20,7 @@ pub mod ArcSlopes
 pub mod ArcTable
 pub mod ArcOfPoints
 pub mod Mirror
+pub mod Odd
 pub mod Signs
 pub mod Lookup
 pub mod Root

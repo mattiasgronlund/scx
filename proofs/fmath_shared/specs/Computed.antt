@@ -42,3 +42,23 @@ taken a b most A B h k = computed _ _ most h (sub_good a b A B (fits_all _ _ h k
 pub multiplied : (a b : Float) (most : ℚ) → Good a → Good b → val a * val b ≤± most → most ≤ nat 4
     → Computed (a *ᶠ b) (val a * val b) most
 multiplied a b most A B h k = computed _ _ most h (mul_good a b A B (fits_all _ _ h k))
+
+-- The same for larger numbers
+far : nat (2 ^ 1000) ≤ nat (2 ^ 1020)
+unfolding tests
+far = tt
+
+pub fits_far : (q most : ℚ) → q ≤± most → most ≤ nat (2 ^ 1000) → abs q ≤ nat (2 ^ 1020)
+fits_far q most h k = to_abs _ _ (lin (h & k & far) (reify atom) unfold follows in tt)
+
+pub added_far : (a b : Float) (most : ℚ) → Good a → Good b → val a + val b ≤± most → most ≤ nat (2 ^ 1000)
+    → Computed (a +ᶠ b) (val a + val b) most
+added_far a b most A B h k = computed _ _ most h (add_good a b A B (fits_far _ _ h k))
+
+pub taken_far : (a b : Float) (most : ℚ) → Good a → Good b → val a - val b ≤± most → most ≤ nat (2 ^ 1000)
+    → Computed (a -ᶠ b) (val a - val b) most
+taken_far a b most A B h k = computed _ _ most h (sub_good a b A B (fits_far _ _ h k))
+
+pub multiplied_far : (a b : Float) (most : ℚ) → Good a → Good b → val a * val b ≤± most → most ≤ nat (2 ^ 1000)
+    → Computed (a *ᶠ b) (val a * val b) most
+multiplied_far a b most A B h k = computed _ _ most h (mul_good a b A B (fits_far _ _ h k))
