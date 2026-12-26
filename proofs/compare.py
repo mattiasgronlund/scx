@@ -17,8 +17,8 @@ Accepted differences, each one with the same bits as its result:
  3. `(A..=B).contains(&x)` is `(A <= x && x <= B)`.
  4. `(C).then(|| E)` is `if C { Some(E) } else { None }`.
  5. `if let P = E && let Q = F { .. }`, with no `else`, is two nested `if let`.
- 6. `let (p, q) = at(&T, i);` is `let [p, q] = T[i];` and, later, `let (p, q) = row(p, q);`. With
-    three or four names it is `let [p, q, r] = at(&T, i).map(f64::from_bits);`.
+ 6. `let (p, q) = at(&T, i);` is `let [p, q] = T[i];` and, later, `let (p, q) = row(p, q);`. If the
+    Rust table has `u64` entries, it is `let [p, q] = at(&T, i).map(f64::from_bits);`.
  7. `fma(a, b, c)` is `a.mul_add(b, c)`.
  8. A parameter may have another name.
  9. `two_prod_err` is its branch for processors with an FMA.
@@ -489,6 +489,11 @@ def same_value(f):  # rule 1, `let z = Real::new(x);`
     return [x if t == z else t for t in rest]
 
 
+def has_words(unit, name):
+    """Whether the entries of the Rust table are lists of `u64`, not pairs of `f64`."""
+    return word("u64") in one(unit, unit.table_files[0], "const", name).ts[:7]
+
+
 def rows(unit, ts):  # rule 6
     out, waiting = [], []
     for line in split(ts, P[";"]):
@@ -499,7 +504,7 @@ def rows(unit, ts):  # rule 6
                 raise Differs(f"a table entry is not understood: {show(line)}")
             waiting.append(line[2 : k - 1])
             entry = [*toks("at(&"), line[k + 1], P[","], *line[k + 3 : -1], P[")"]]
-            if len(names) == 2:
+            if not has_words(unit, line[k + 1][1]):
                 line = [*toks("let ("), *line[2 : k - 1], *toks(") ="), *entry]
             else:
                 line = [*line[: k + 1], *entry, *toks(".map(f64::from_bits)")]
@@ -556,12 +561,12 @@ def equal(what, rust, rattle):
 
 
 def table(unit, file, name, rattle):
-    """The entries: pairs, which Rust has as `f64`, or three or four bit patterns."""
+    """The entries: two, three or four bit patterns, or, in Rust, a pair of `f64`."""
     ts = one(unit, file, "const", name).ts
     eq = find(ts, (P["="],), 0)
     amp = "&" if rattle else ""
     size = ts[eq - 2]
-    forms = {f"[u64; {n}]": (n, "[" + ", ".join(["{}"] * n) + "]") for n in ((2, 3, 4) if rattle else (3, 4))}
+    forms = {f"[u64; {n}]": (n, "[" + ", ".join(["{}"] * n) + "]") for n in (2, 3, 4)}
     if not rattle:
         forms["(f64, f64)"] = (2, "(f64::from_bits({}), f64::from_bits({}))")
     fits = [form for kind, form in forms.items() if ts[2:eq] == toks(f": {amp}[{kind}; {size[1]}]")]

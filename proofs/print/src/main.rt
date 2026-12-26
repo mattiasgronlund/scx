@@ -1,5 +1,6 @@
-//! Prints `exp`, `exp2`, `cbrt`, `ln`, `log2`, `log10`, `atan`, `asin` and `acos` of 200,000 arguments as bits, and `hypot` and
-//! `atan2` of each one and the argument before it, to compare with the Rust code.
+//! Prints `exp`, `exp2`, `cbrt`, `ln`, `log2`, `log10`, `atan`, `asin`, `acos`, `sin`, `cos`, `tan` and
+//! `sin_cos` of 200,000 arguments as bits, and `hypot` and `atan2` of each one and the argument before
+//! it, to compare with the Rust code.
 
 #[unconfined]
 fn main() {
@@ -17,8 +18,9 @@ fn main() {
             (s & 0x800f_ffff_ffff_ffff) | ((963 + ((s >> 52) & 2047) % 70) << 52)
         };
         let (x, y) = (f64::from_bits(bits), f64::from_bits(last));
+        let (s2, c2) = fmath_trig::sin_cos(x);
         println!(
-            "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}",
+            "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}",
             bits,
             fmath_exp::exp(x).to_bits(),
             fmath_exp::exp2(x).to_bits(),
@@ -29,6 +31,11 @@ fn main() {
             fmath_angle::atan(x).to_bits(),
             fmath_angle::asin(x).to_bits(),
             fmath_angle::acos(x).to_bits(),
+            fmath_trig::sin(x).to_bits(),
+            fmath_trig::cos(x).to_bits(),
+            fmath_trig::tan(x).to_bits(),
+            s2.to_bits(),
+            c2.to_bits(),
             fmath_root::hypot(x, y).to_bits(),
             fmath_angle::atan2(x, y).to_bits()
         );

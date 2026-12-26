@@ -274,4 +274,69 @@ ANGLE = Unit(
     ),
 )
 
-UNITS = (EXP, ROOTS, LOG, ANGLE)
+TRIG = Unit(
+    name="trig",
+    rust={
+        "wave": f"{FMATH}/wave.rs",
+        "wave_table": f"{FMATH}/wave_table.rs",
+        "dd": f"{FMATH}/dd.rs",
+        "mod": f"{FMATH}/mod.rs",
+        "eft": EFT,
+    },
+    rattle={"lib": "proofs/fmath_trig/src/lib.rt", "rt_tables": "proofs/fmath_trig/src/tables.rt"},
+    functions={
+        ("lib", "fast_two_sum"): "eft",
+        ("lib", "two_prod_err"): "eft",
+        ("lib", "reduced"): "wave",
+        ("lib", "wave"): "wave",
+        ("lib", "sine_bend"): "wave",
+        ("lib", "cosine_drop"): "wave",
+        ("lib", "sin"): "wave",
+        ("lib", "cos"): "wave",
+        ("lib", "sin_cos"): "wave",
+        ("lib", "quotient"): "wave",
+        ("lib", "tan"): "wave",
+    },
+    imports={
+        "wave": {
+            "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
+            "at": "super::dd",
+            "WAVE": "super::wave_table",
+            "sin_rare": "super::trig",
+            "cos_rare": "super::trig",
+            "sin_cos_rare": "super::trig",
+            "tan_rare": "super::trig",
+        }
+    },
+    fixed={
+        ("dd", "at"): AT_TEXT,
+        ("eft", "fma"): FMA_TEXT,
+        ("mod", "sin"): "fn sin(x: f64) -> f64 { wave::sin(x) }",
+        ("mod", "cos"): "fn cos(x: f64) -> f64 { wave::cos(x) }",
+        ("mod", "sin_cos"): "fn sin_cos(x: f64) -> (f64, f64) { wave::sin_cos(x) }",
+        ("mod", "tan"): "fn tan(x: f64) -> f64 { wave::tan(x) }",
+        ("lib", "row"): "fn row(high: u64, low: u64) -> (Real, Real)"
+        " { ( MaybeNan::new(f64::from_bits(high)), MaybeNan::new(f64::from_bits(low)), ) }",
+        ("lib", "sin_rare"): "fn sin_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.sin_almost_nearest() }",
+        ("lib", "cos_rare"): "fn cos_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.cos_almost_nearest() }",
+        ("lib", "sin_cos_rare"): "fn sin_cos_rare(x: f64) -> (f64, f64) { (sin_rare(x), cos_rare(x)) }",
+        ("lib", "tan_rare"): "fn tan_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.tan_almost_nearest() }",
+    },
+    heads={
+        "lib": "mod tables; use core::num::MaybeNan; use tables::WAVE; type Real = MaybeNan<f64>;",
+        "rt_tables": "",
+    },
+    tables=("WAVE",),
+    table_files=("wave_table", "rt_tables"),
+    not_proved=(
+        "of `sin`, `cos`, `sin_cos` and `tan`, the Rust `sin_rare`, `cos_rare`, `sin_cos_rare` and"
+        " `tan_rare` in `trig.rs`, with `accurate.rs` (Rattle's copies call its own"
+        " `sin_almost_nearest` and so on, proved but for a value within a part in `2^1000` of a tie)",
+    ),
+)
+
+UNITS = (EXP, ROOTS, LOG, ANGLE, TRIG)

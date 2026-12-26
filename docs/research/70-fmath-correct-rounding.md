@@ -29,7 +29,7 @@ bounds: exactness and halfway points.
 Each function takes up to three phases. Each phase ends in a rounding test with a proven radius.
 
 1. **Fast.** This is the existing double-double evaluation, unchanged except that its low word is
-   now kept. `cos`, `sin` and `tan` first run a plain-double kernel and test it.
+   now kept. The rare paths of `cos`, `sin` and `tan` first run a plain-double kernel and test it.
 2. **Precise** (trigonometric, inverse trigonometric). A tighter double-double: a longer
    series, or the series tail carried in double-double. It runs at under 2% of calls.
 3. **Accurate** (`accurate.rs`, on `big.rs`). The value recomputed in `Big`, a binary float with
@@ -220,6 +220,23 @@ relative plus `2^-127.3` absolute. The old module doc claimed `2^-120` absolute,
 The old `2^-63` middle kernel was replaced. As a middle stage its `2^-64.5` radius sent 0.2-0.5%
 of calls to the fallback. `sin` now takes the fast path, which only `cos` had before. `tan`
 divides the fast pair and runs the same test.
+
+**12-26: the four functions have a fast path of their own**, in `wave.rs`, for `|x| <= 2048`. A copy in
+Rattle is proved, with all four functions (`proofs/fmath_trig`). The text above now holds for the `*_rare`
+functions in `trig.rs`, which take over where the rounding test fails (about 1 call in 130).
+
+- **The reduction** is `x = k pi/128 + y + yl`, with `pi/128` in three parts. The first two products with `k`
+  are exact, and so is the first difference. `y + yl` is within `2^-110` of the exact rest.
+- **The table** has the sine of each multiple of `pi/128` for a full turn. The cosine is 64 entries further.
+  So the quadrant needs no branch.
+- **The sum** is `s + c y`, exact in two parts, and small terms: `c (sin(y) - y) - s (1 - cos(y))`. They are
+  below `2^-12` of the result, so doubles are enough for them.
+- **The bounds**, relative to the result: `80 2^-68` for `sin` and `cos`, and `127 2^-68` for `tan`. For `tan`,
+  one of the sine and the cosine is at least about a half, and its bound is `33 2^-68`. So the sum fits.
+- **The limits.** A result below `2^-27` goes to the rare path. Zero is one of them.
+- **What the proof promises.** Rattle's own `sin_almost_nearest` decides the rare cases in the copy. It
+  permits the second-nearest double if the value is within a part in `2^1000` of a tie. No such argument is
+  known. A result of the fast path is always the nearest double.
 
 ### 4.4 `asin`, `acos`, `atan`, `atan2`
 

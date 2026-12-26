@@ -58,3 +58,9 @@ write(
     "The bits of `atan(i/64)` and of `1/(1 + (i/64)^2)`, each as a high and a low part.",
     ("ATAN_PARTS",),
 )
+write(
+    "wave_table.rs",
+    "fmath_trig",
+    "The bits of `sin(j pi/128)` for a full turn, each as a high and a low part.",
+    ("WAVE",),
+)

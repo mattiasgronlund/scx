@@ -23,10 +23,9 @@
 //! double-double for under 2%.
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
-//! `log2`, `log10`, `atan`, `atan2`, `asin` and `acos`, whose rare paths in Rust have no proof
-//! there. `sin`, `cos` and `tan` keep a plain-double fast path ahead of the double-double,
-//! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
-//! and each bound's proof.
+//! `log2`, `log10`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos` and `tan`, whose
+//! rare paths in Rust have no proof there. `docs/research/70-fmath-correct-rounding.md` holds the
+//! design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
 //! their own.
@@ -119,6 +118,10 @@
 //! | `atan2` | 45.8 to 38.0 | 40.1 to 28.1 | 59.4 to 33.3 | 52.8 to 25.0 |
 //! | `asin` | 60.9 to 39.5 | 50.1 to 28.5 | 81.1 to 42.5 | 68.1 to 30.2 |
 //! | `acos` | 42.9 to 41.0 | 35.2 to 29.3 | 52.5 to 41.4 | 46.8 to 29.4 |
+//! | `sin` | 32.8 to 18.3 | 28.0 to 11.0 | 46.0 to 18.1 | 40.9 to 11.6 |
+//! | `cos` | 30.3 to 17.2 | 25.8 to 10.3 | 43.2 to 17.4 | 38.0 to 11.0 |
+//! | `sin_cos` | 36.4 to 21.4 | 33.2 to 15.2 | 61.0 to 21.3 | 55.3 to 15.8 |
+//! | `tan` | 46.4 to 27.8 | 36.4 to 19.7 | 70.0 to 32.2 | 55.9 to 22.8 |
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -157,6 +160,9 @@ mod root;
 #[rustfmt::skip]
 mod tables;
 mod trig;
+mod wave;
+#[rustfmt::skip]
+mod wave_table;
 
 /// `e^x`.
 #[inline]
@@ -247,21 +253,21 @@ pub fn log10(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn sin(x: f64) -> f64 {
-    trig::sin(x)
+    wave::sin(x)
 }
 
 /// The cosine, of any finite argument (reduced exactly).
 #[inline]
 #[must_use]
 pub fn cos(x: f64) -> f64 {
-    trig::cos(x)
+    wave::cos(x)
 }
 
 /// `(sin x, cos x)`, sharing one reduction.
 #[inline]
 #[must_use]
 pub fn sin_cos(x: f64) -> (f64, f64) {
-    trig::sin_cos(x)
+    wave::sin_cos(x)
 }
 
 /// `(sin x, cos x)` of a finite `x`, each as three doubles whose exact sum is within `2^-150` of
@@ -303,7 +309,7 @@ pub fn sincosd(x: f64) -> (f64, f64) {
 #[inline]
 #[must_use]
 pub fn tan(x: f64) -> f64 {
-    trig::tan(x)
+    wave::tan(x)
 }
 
 /// The arcsine, in `[-pi/2, pi/2]`; NaN outside `[-1, 1]`.

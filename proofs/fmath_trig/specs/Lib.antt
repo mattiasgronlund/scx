@@ -1,0 +1,5 @@
+-- What `sin`, `cos` and `tan` promise, and what their parts compute.
+pub mod Model
+pub mod Tables
+pub use Rattle.fmath_trig.specs.Model as model
+pub use Rattle.core.specs.Numbers.Elementary as elementary

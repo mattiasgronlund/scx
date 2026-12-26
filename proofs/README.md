@@ -4,7 +4,9 @@
 [Rattle](https://github.com/anthropics/rattle) with a proof, and a script that keeps the two texts the same.
 
 **What is proved:** for all `f64` arguments, the Rattle function returns the double nearest to the true
-value, ties to even. It ends, and it has no panic and no overflow.
+value, ties to even. It ends, and it has no panic and no overflow. `sin`, `cos`, `sin_cos` and `tan` have one
+limit: if the true value is within a part in `2^1000` of a tie, the double on the other side of the tie is
+permitted too. Rattle proves no more for its own functions, which the rare paths call.
 
 | Function | Folder | Proved in the Rust form |
 |---|---|---|
@@ -13,13 +15,14 @@ value, ties to even. It ends, and it has no panic and no overflow.
 | `cbrt`, `hypot` | `fmath_root/` | all of both, with the exact searches of `fmath/exact_root.rs` |
 | `ln`, `log2`, `log10` | `fmath_log/` | the fast paths; the rare paths call Rattle's own proved `ln_nearest` and so on |
 | `atan`, `atan2`, `asin`, `acos` | `fmath_angle/` | the fast paths; the rare paths call Rattle's own proved `atan_nearest` and so on |
+| `sin`, `cos`, `sin_cos`, `tan` | `fmath_trig/` | the fast paths; the rare paths call Rattle's own `sin_almost_nearest` and so on |
 
 | Path | What |
 |---|---|
 | `compare.py` | compares the Rust and the Rattle text; it needs only Python 3.9 or later; CI's `lint` job runs it |
 | `units.py` | the files and the functions that `compare.py` compares |
 | `check.sh` | runs `compare.py` and then checks the proofs; it needs Rattle, and CI does not run it |
-| `gen_tables.py` | writes `src/tables.rt` and `specs/Tables.antt` of `fmath_exp`, `fmath_log` and `fmath_angle` from the Rust tables |
+| `gen_tables.py` | writes `src/tables.rt` and `specs/Tables.antt` of `fmath_exp`, `fmath_log`, `fmath_angle` and `fmath_trig` from the Rust tables |
 | `fmath_shared/` | lemmas that more than one proof uses; it has no code |
 | `fmath_*/src/` | the copy of the code |
 | `fmath_*/specs/` | what each function promises |
@@ -50,8 +53,8 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
   rules have no proof, so review a change to them with care.
 - **The rare path of `exp` in Rust:** `fast_exp_edge`, `round_near_sub`, `round_near_wide` and
   `exact_exp.rs`.
-- **The rare paths of `exp2`, the logarithms and the inverse trigonometric functions in Rust.** `compare.py`
-  prints their parts.
+- **The rare paths of `exp2`, the logarithms, and the trigonometric functions and their inverses in
+  Rust.** `compare.py` prints their parts.
 - **`two_prod_err` without an FMA**, which wasm32 uses.
 - **The other functions of `fmath`.**
 

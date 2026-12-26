@@ -14,5 +14,5 @@ cd "$(dirname "$0")"
 python3 compare.py
 # `print` builds only when every function that it calls has a proof.
 env -i HOME="$HOME" USER="${USER:-}" PATH=/usr/bin:/bin "$bazel" build --override_module=rattle="$rattle" \
-  --lockfile_mode=off --symlink_prefix=/ --jobs="${JOBS:-6}" //fmath_exp //fmath_root //fmath_log //fmath_angle //print
+  --lockfile_mode=off --symlink_prefix=/ --jobs="${JOBS:-6}" //fmath_exp //fmath_root //fmath_log //fmath_angle //fmath_trig //print
 echo "The proofs are complete."
