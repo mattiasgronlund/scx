@@ -532,7 +532,7 @@ same code. They take the arguments that the fast path leaves. The module docs th
   The slowest call seen, MEASURED 2026-12-26 on 514 arguments that reach the last phase or come near it:
   13 µs on x86-64 and 42 µs on wasm32 (before: 14 µs and 46 µs).
 - **What is proved.** The proof of `sin` covers these fast paths too: a value that the fast path returns is
-  the double nearest to the true value, and a zero has the correct sign. It is at the tag `degrees-1` of the
+  the double nearest to the true value, and a zero has the correct sign. It is at the tag `degrees-2` of the
   same repository, and holds on the same targets.
 - **What is not proved.** `sind_rare`, `cosd_rare`, `sincosd_rare` and `accurate::sin_quadrant_deg` as they are
   here (the repository has proofs of later texts of them), and `two_prod_split`. Tests cover these parts.
