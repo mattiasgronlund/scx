@@ -11,7 +11,8 @@ from Rattle.fmath_shared.specs.Pairs use IsNormal
 from Rattle.fmath_shared.specs.Signs use in_the_range, size, true-T
 from Rattle.fmath_shared.specs.Test use Margin, clear_with
 from Rattle.fmath_trig.crate.proofs.Quotient use Divided, tangent
-from Rattle.fmath_trig.crate.proofs.Sum use part, u
+from Rattle.fmath_trig.crate.proofs.Sum use part
+from Rattle.fmath_shared.specs.Computed use u
 from Rattle.fmath_trig.crate.proofs.Table use angle_of
 from Rattle.fmath_trig.crate.proofs.Wave use IsLarge, IsMiddle, Waved, angle, waved
 from RattleFloats.Ieee use Float, binary64, canonicalize, fin, fits, inf, nan, with_sign
@@ -211,7 +212,7 @@ mod _ (x : Float) (own : T (fits binary64 (canonicalize x))) (small : le (size x
 -- ---- The tangent
 -- A pair for a number from -1 to 1 is not above 2.
 pub not_large : {e : ℚ} {w : ℝ} {sum : Float × Float}
-    → e ≤ 1 // 1000 → R.◌≤±◌ w R.𝟙 → IsNormal e w sum → abs (val sum.0) ≤ nat 2
+    → e ≤ 1 // 1000 → R.◌≤±◌ w R.𝟙 → IsNormal e w sum → abs (val sum.0) ≤ nat 4
 not_large {e} {w} {sum} small one it =
     let some : 𝟘 ≤ abs (val sum.0) = lin it.range (reify atom) unfold follows in tt in
     let hi = at_most it.near 𝟙 (S.lin one (reify atom) unfold S.follows in tt) in

@@ -4,4 +4,5 @@ rattle_library(
     name = "fmath_exp",
     const_eval = True,
     visibility = ["//visibility:public"],
+    deps = ["//fmath_shared"],
 )

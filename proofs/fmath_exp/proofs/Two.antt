@@ -187,7 +187,7 @@ mod _ (z : Float) (fit : T (fits binary64 z)) (low : le least z ≡ true) (high 
       → model.round_near h l e ≡ some r
       → model.from_bits bits ≡ r
       → Nearest64 (elementary.exp2 x) (of_bits binary64 bits)
-  decided x h l r e bits y same made (n, _, is, (lo, hi), (H, L), (small, large, sum), near) done back =
+  decided x h l r e bits y same made (n, _, is, (lo, hi), (H, L), (small, large, sum, _, _), near) done back =
       let R = result_good h H small l L large e n is lo hi r done in
       let at = same_unless_nan x z Z.0 same in
       let close =

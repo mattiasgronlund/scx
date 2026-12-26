@@ -1,7 +1,7 @@
 // Written for solidcorex. Apache-2.0.
 //! `sinh`, `cosh`, both at once, `tanh` and `e^x - 1`, from the double-double exponential;
-//! near zero, from their series. `asinh`, `acosh` and `atanh`, from the double-double
-//! `ln(1 + t)`.
+//! near zero, from their series. They take the arguments that the fast paths in `hyper_fast`
+//! leave. `asinh`, `acosh` and `atanh`, from the double-double `ln(1 + t)`.
 
 use super::accurate;
 use super::dd::{self, round_ball_or, round_or, round_scaled_or};
@@ -84,7 +84,8 @@ fn half_exp(a: f64, accurate: impl FnOnce() -> f64) -> f64 {
 }
 
 /// `sinh(x)`.
-pub(super) fn sinh(x: f64) -> f64 {
+#[inline(never)]
+pub(super) fn sinh_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
@@ -112,7 +113,8 @@ pub(super) fn sinh(x: f64) -> f64 {
 }
 
 /// `cosh(x)`.
-pub(super) fn cosh(x: f64) -> f64 {
+#[inline(never)]
+pub(super) fn cosh_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
@@ -129,9 +131,10 @@ pub(super) fn cosh(x: f64) -> f64 {
     }
 }
 
-/// `(sinh(x), cosh(x))`, each with the bits of [`sinh`] and [`cosh`] (the same rounding
+/// `(sinh(x), cosh(x))`, each with the bits of [`sinh_rare`] and [`cosh_rare`] (the same rounding
 /// tests and fallbacks), the exponential and its reciprocal taken once for both.
-pub(super) fn sinh_cosh(x: f64) -> (f64, f64) {
+#[inline(never)]
+pub(super) fn sinh_cosh_rare(x: f64) -> (f64, f64) {
     if x.is_nan() {
         return (f64::NAN, f64::NAN);
     }
@@ -170,7 +173,8 @@ pub(super) fn sinh_cosh(x: f64) -> (f64, f64) {
 }
 
 /// `tanh(x)`.
-pub(super) fn tanh(x: f64) -> f64 {
+#[inline(never)]
+pub(super) fn tanh_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
@@ -199,7 +203,8 @@ pub(super) fn tanh(x: f64) -> f64 {
 }
 
 /// `e^x - 1`.
-pub(super) fn exp_m1(x: f64) -> f64 {
+#[inline(never)]
+pub(super) fn exp_m1_rare(x: f64) -> f64 {
     if x.is_nan() {
         return f64::NAN;
     }
@@ -318,9 +323,9 @@ mod tests {
     use crate::hash::Rng;
 
     fn same(x: f64) {
-        let (s, c) = sinh_cosh(x);
-        assert_eq!(s.to_bits(), sinh(x).to_bits(), "sinh {x:e}");
-        assert_eq!(c.to_bits(), cosh(x).to_bits(), "cosh {x:e}");
+        let (s, c) = sinh_cosh_rare(x);
+        assert_eq!(s.to_bits(), sinh_rare(x).to_bits(), "sinh {x:e}");
+        assert_eq!(c.to_bits(), cosh_rare(x).to_bits(), "cosh {x:e}");
     }
 
     #[test]
@@ -343,7 +348,8 @@ mod tests {
         ] {
             same(x);
         }
-        assert!(sinh_cosh(f64::NAN).0.is_nan() && sinh_cosh(f64::NAN).1.is_nan());
+        let (s, c) = sinh_cosh_rare(f64::NAN);
+        assert!(s.is_nan() && c.is_nan());
         let mut r = Rng::new(3);
         for _ in 0..20_000 {
             let x = r.next_signed_unit() * crate::fmath::exp2(r.next_signed_unit() * 12.0);

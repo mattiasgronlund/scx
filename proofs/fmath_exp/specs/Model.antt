@@ -1,11 +1,11 @@
 -- What the code computes, operation by operation.
 use Prim.Native.Nat as N
 from Prim.Native.Nat use ℕ, ◌^◌
-from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, ◌*◌, ◌+◌, ◌-◌
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit, mul_add, neg, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 pub from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
 from RattleIeee.Compare use le, lt
 from RattleIeee.Float use Float
-from RattleIntegers.Integer use positive_part, ℤ, pos, ◌+ℤ◌
+from RattleIntegers.Integer use negsuc, positive_part, ℤ, pos, ◌+ℤ◌, ◌-ℤ◌
 from std.Bool use cond, ◌&&◌
 from std.Option use Option, none, some
 
@@ -73,3 +73,28 @@ abbrev pub by_ln2 : (x : Float) → Float × Float
 by_ln2 x =
     let high = x * lit 0x3fe62e42fefa39ef in
     (high, two_prod_err x (lit 0x3fe62e42fefa39ef) high + x * lit 0x3c7abc9e3b39803f)
+
+-- ---- The hyperbolic functions
+abbrev pub clear : Float
+clear = lit 0x3ff0204000000000
+
+-- `1 / (h + l)` as a pair.
+abbrev pub inverse : (h l : Float) → Float × Float
+inverse h l =
+    let q = one / h in
+    let p = q * h in (q, q * (one - p - two_prod_err q h p - q * l))
+
+abbrev pub halves : (h l : Float) → ℤ → Float × Float × Float × Float
+halves h l e =
+    let up = pow2 (e -ℤ pos 1) in
+    let down = pow2 (negsuc 0 -ℤ e) in
+    let it = inverse h l in (h * up, l * up, it.0 * down, it.1 * down)
+
+abbrev pub joined : (a b c d : Float) → Float × Float
+joined a b c d = let it = fast_two_sum a c in fast_two_sum it.0 (it.1 + (b + d))
+
+abbrev pub quotient : (h l g m : Float) → Float × Float
+quotient h l g m =
+    let inverse = one / g in
+    let q = h * inverse in
+    let p = q * g in fast_two_sum q ((h - p - two_prod_err q g p + (l - q * m)) * inverse)

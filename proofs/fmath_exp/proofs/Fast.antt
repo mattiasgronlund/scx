@@ -9,7 +9,7 @@ from reals.Dedekind use ℝ
 from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
 from reals.Field.CompleteField use ◌*◌ as ◌*ᵣ◌, ◌-◌ as ◌-ᵣ◌, ◌≤±◌ as ◌≤±ᵣ◌
 from Rattle.fmath_exp.specs.Tables use exp2_i, exp2_j
-from Rattle.fmath_exp.crate.proofs.Joined use joined, splits
+from Rattle.fmath_exp.crate.proofs.Joined use splits, sums_joined
 from Rattle.fmath_exp.crate.proofs.Kernel use even_most, kernel_near
 from Rattle.fmath_exp.crate.proofs.Reduced use Nearest, bounds, c1, c2, nearest, rest, steps_of
 from Rattle.fmath_exp.crate.proofs.Root use coarse, fine
@@ -23,7 +23,7 @@ from RattleFloats.Proofs.ErrorFree use Good
 from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
 from RattleFloats.Support.Numbers use T
 from RattleFloats.Tracking use tests
-from RattleFloats.Value use IsFinite, val
+from RattleFloats.Value use IsFinite, fl, val
 from RattleIeee.Compare use eq, le
 from RattleIntegers.Integer use ℤ, pos, ◌+ℤ◌, ◌-ℤ◌
 from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
@@ -192,9 +192,12 @@ mod _ (zh zl : Float) (fit : T (fits binary64 zh)) (low : le least zh ≡ true) 
         (e, Z, grind_qf, (omega only (parts, inside, i_in, j_in), omega only (parts, inside)), F.good,
           (lin (e₂ & F.near & whole_size & m₂ & K.main & product & q₂ & K.small) (reify atom) unfold follows in tt,
             lin (e₁ & F.near & whole_size & p₁ & K.most & q₁ & K.small) (reify atom) unfold follows in tt,
-            lin (final & p₁ & K.most & q₁ & K.small) (reify atom) unfold follows in tt),
+            lin (final & p₁ & K.most & q₁ & K.small) (reify atom) unfold follows in tt,
+            Ord.abs-≤ ℚ_algebra _ _ (lin (final & e₁ & e₂ & F.near & whole_size) (reify atom) unfold follows in tt)
+              (lin (final & e₁ & e₂ & F.near & whole_size) (reify atom) unfold follows in tt),
+            F.rounds ∙ ap (fl binary64) (sym final)),
           subst (λ z. real z *ᵣ real (power e) -ᵣ exp (real (val zh + val zl)) ≤±ᵣ real (3 // (2 ^ 70)) *ᵣ real (power e)) (sym final)
-            (joined (val zh + val zl) (val rh + val rl) k (val a₁ + val a₂) (val b₁ + val b₂)
+            (sums_joined (val zh + val zl) (val rh + val rl) k (val a₁ + val a₂) (val b₁ + val b₂)
               (val ph + val lo) e i j
               (Ord.abs-≤ ℚ_algebra _ _ (lin (hi & w₂ & r.low) (reify atom) unfold follows in tt)
                 (lin (hi & w₁ & r.low) (reify atom) unfold follows in tt))

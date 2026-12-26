@@ -41,6 +41,8 @@ EXP = Unit(
     name="exp",
     rust={
         "exp": f"{FMATH}/exp.rs",
+        "hyper_fast": f"{FMATH}/hyper_fast.rs",
+        "wave": f"{FMATH}/wave.rs",
         "tables": f"{FMATH}/tables.rs",
         "dd": f"{FMATH}/dd.rs",
         "mod": f"{FMATH}/mod.rs",
@@ -56,6 +58,14 @@ EXP = Unit(
         ("lib", "exp"): "exp",
         ("lib", "by_ln2"): "exp",
         ("lib", "exp2"): "exp",
+        ("lib", "halves"): "hyper_fast",
+        ("lib", "joined"): "hyper_fast",
+        ("lib", "quotient"): "wave",
+        ("lib", "sinh"): "hyper_fast",
+        ("lib", "cosh"): "hyper_fast",
+        ("lib", "sinh_cosh"): "hyper_fast",
+        ("lib", "tanh"): "hyper_fast",
+        ("lib", "exp_m1"): "hyper_fast",
     },
     imports={
         "exp": {
@@ -65,13 +75,41 @@ EXP = Unit(
             "at": "super::dd",
             "EXP2_I": "super::tables",
             "EXP2_J": "super::tables",
-        }
+        },
+        "hyper_fast": {
+            "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
+            "pow2": "super::dd",
+            "fast_exp": "super::exp",
+            "quotient": "super::wave",
+            "sinh_rare": "super::hyper",
+            "cosh_rare": "super::hyper",
+            "sinh_cosh_rare": "super::hyper",
+            "tanh_rare": "super::hyper",
+            "exp_m1_rare": "super::hyper",
+        },
+        "wave": {"fast_two_sum": "crate::eft", "two_prod_err": "crate::eft"},
     },
     fixed={
         ("dd", "at"): AT_TEXT,
         ("eft", "fma"): FMA_TEXT,
         ("mod", "exp"): "fn exp(x: f64) -> f64 { exp::exp(x) }",
         ("mod", "exp2"): "fn exp2(x: f64) -> f64 { exp::exp2(x) }",
+        ("mod", "sinh"): "fn sinh(x: f64) -> f64 { hyper_fast::sinh(x) }",
+        ("mod", "cosh"): "fn cosh(x: f64) -> f64 { hyper_fast::cosh(x) }",
+        ("mod", "sinh_cosh"): "fn sinh_cosh(x: f64) -> (f64, f64) { hyper_fast::sinh_cosh(x) }",
+        ("mod", "tanh"): "fn tanh(x: f64) -> f64 { hyper_fast::tanh(x) }",
+        ("mod", "exp_m1"): "fn exp_m1(x: f64) -> f64 { hyper_fast::exp_m1(x) }",
+        ("lib", "sinh_rare"): "fn sinh_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.sinh_nearest() }",
+        ("lib", "cosh_rare"): "fn cosh_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.cosh_nearest() }",
+        ("lib", "sinh_cosh_rare"): "fn sinh_cosh_rare(x: f64) -> (f64, f64)"
+        " { (sinh_rare(x), cosh_rare(x)) }",
+        ("lib", "tanh_rare"): "fn tanh_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.tanh_nearest() }",
+        ("lib", "exp_m1_rare"): "fn exp_m1_rare(x: f64) -> f64"
+        " { if x.is_nan() { return f64::NAN; } x.exp_m1_nearest() }",
         ("lib", "row"): "fn row(high: u64, low: u64) -> (Real, Real)"
         " { ( MaybeNan::new(f64::from_bits(high)), MaybeNan::new(f64::from_bits(low)), ) }",
         ("lib", "exp_rare"): "fn exp_rare(x: f64) -> f64"
@@ -91,6 +129,9 @@ EXP = Unit(
         " `exact_exp.rs` (Rattle's copy calls its own proved `exp_nearest`)",
         "of `exp2`, the Rust `exp2_rare`: the same functions and `accurate.rs` (Rattle's copy calls"
         " its own proved `exp2_nearest`)",
+        "of `sinh`, `cosh`, `sinh_cosh`, `tanh` and `exp_m1`, the Rust `sinh_rare`, `cosh_rare`,"
+        " `sinh_cosh_rare`, `tanh_rare` and `exp_m1_rare` in `hyper.rs`, with `accurate.rs` (Rattle's"
+        " copies call its own proved `sinh_nearest` and so on)",
     ),
 )
 

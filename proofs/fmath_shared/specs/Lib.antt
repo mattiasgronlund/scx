@@ -1,6 +1,7 @@
 -- Lemmas that the proofs of more than one crate use.
 pub mod About
 pub mod Clear
+pub mod Computed
 pub mod Is
 pub mod Kernels
 pub mod Lifted
@@ -14,6 +15,7 @@ pub mod Sums
 pub mod Test
 pub mod Values
 pub mod Polynomials
+pub mod Quotient
 pub mod ArcSlopes
 pub mod ArcTable
 pub mod ArcOfPoints

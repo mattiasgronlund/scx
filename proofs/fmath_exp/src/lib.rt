@@ -1,4 +1,5 @@
-//! `exp` of solidcorex's `fmath`, with a proof that it is correctly rounded.
+//! `exp`, `exp2` and the hyperbolic functions of solidcorex's `fmath`, with a proof that they are
+//! correctly rounded.
 //!
 //! The functions follow `crates/scx-num/src/fmath/exp.rs` line by line. `Real` is an `f64`
 //! whose operations need no proof that they give no NaN.
@@ -186,4 +187,228 @@ fn exp2_rare(x: f64) -> f64
         return f64::NAN;
     }
     x.exp2_nearest()
+}
+
+// The hyperbolic functions, from `fmath/hyper_fast` of the Rust crate.
+
+const ONE: Real = 1.0;
+const TWO: Real = 2.0;
+const CLEAR: Real = MaybeNan::new(f64::from_bits(0x3ff0_2040_0000_0000));
+/// `1/32`.
+const SMALLEST: Real = MaybeNan::new(f64::from_bits(0x3fa0_0000_0000_0000));
+const LARGEST: Real = 40.0;
+const FEW: i32 = 64;
+
+/// `e^a/2` and `e^-a/2`, each as a pair, for `e^a = (h + l) 2^e`.
+#[total]
+#[inline]
+fn halves(h: Real, l: Real, e: i32) -> (Real, Real, Real, Real)
+    requires { specs.IsFew e }
+    ensures { result ≡ specs.model.halves h l e }
+{
+    let up = pow2(e - 1);
+    let down = pow2(-1 - e);
+    let q = ONE / h;
+    let p = q * h;
+    let m = q * (((ONE - p) - two_prod_err(q, h, p)) - q * l);
+    (h * up, l * up, q * down, m * down)
+}
+
+/// `(a + b) + (c + d)` as a pair, for `|a| >= |c|`.
+#[total]
+#[inline]
+fn joined(a: Real, b: Real, c: Real, d: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.joined a b c d }
+{
+    let (s, t) = fast_two_sum(a, c);
+    fast_two_sum(s, t + (b + d))
+}
+
+/// `(h + l)/(g + m)` as a pair.
+#[total]
+#[inline]
+fn quotient(h: Real, l: Real, g: Real, m: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.quotient h l g m }
+{
+    let inverse = ONE / g;
+    let q = h * inverse;
+    let p = q * g;
+    let rest = ((h - p) - two_prod_err(q, g, p)) + (l - q * m);
+    fast_two_sum(q, rest * inverse)
+}
+
+/// The hyperbolic sine, the nearest `f64` for all arguments.
+#[total]
+#[inline]
+pub fn sinh(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.sinh x) result }
+{
+    let a = Real::new(x).abs();
+    if SMALLEST <= a && a <= LARGEST {
+        if let Some((h, l, e)) = fast_exp(a, ZERO) {
+            if e < FEW {
+                let (ah, al, bh, bl) = halves(h, l, e);
+                let (s, t) = joined(ah, al, -bh, -bl);
+                if s + t * CLEAR == s {
+                    return f64::from_bits(s.copysign(x).to_bits());
+                }
+            }
+        }
+    }
+    sinh_rare(x)
+}
+
+/// [`sinh`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn sinh_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.sinh x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.sinh_nearest()
+}
+
+/// The hyperbolic cosine, as [`sinh`].
+#[total]
+#[inline]
+pub fn cosh(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.cosh x) result }
+{
+    let a = Real::new(x).abs();
+    if a <= LARGEST {
+        if let Some((h, l, e)) = fast_exp(a, ZERO) {
+            if e < FEW {
+                let (ah, al, bh, bl) = halves(h, l, e);
+                let (c, d) = joined(ah, al, bh, bl);
+                if c + d * CLEAR == c {
+                    return f64::from_bits(c.to_bits());
+                }
+            }
+        }
+    }
+    cosh_rare(x)
+}
+
+/// [`cosh`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn cosh_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.cosh x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.cosh_nearest()
+}
+
+/// The hyperbolic sine and cosine, each as [`sinh`].
+#[total]
+#[inline]
+pub fn sinh_cosh(x: f64) -> (f64, f64)
+    ensures {
+        specs.elementary.Nearest64 (specs.elementary.sinh x) result.0
+        × specs.elementary.Nearest64 (specs.elementary.cosh x) result.1
+    }
+{
+    let a = Real::new(x).abs();
+    if SMALLEST <= a && a <= LARGEST {
+        if let Some((h, l, e)) = fast_exp(a, ZERO) {
+            if e < FEW {
+                let (ah, al, bh, bl) = halves(h, l, e);
+                let (s, t) = joined(ah, al, -bh, -bl);
+                let (c, d) = joined(ah, al, bh, bl);
+                if s + t * CLEAR == s && c + d * CLEAR == c {
+                    return (f64::from_bits(s.copysign(x).to_bits()), f64::from_bits(c.to_bits()));
+                }
+            }
+        }
+    }
+    sinh_cosh_rare(x)
+}
+
+/// [`sinh_cosh`] where a rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn sinh_cosh_rare(x: f64) -> (f64, f64)
+    ensures {
+        specs.elementary.Nearest64 (specs.elementary.sinh x) result.0
+        × specs.elementary.Nearest64 (specs.elementary.cosh x) result.1
+    }
+{
+    (sinh_rare(x), cosh_rare(x))
+}
+
+/// The hyperbolic tangent, as [`sinh`].
+#[total]
+#[inline]
+pub fn tanh(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.tanh x) result }
+{
+    let a = Real::new(x).abs();
+    let b = TWO * a;
+    if SMALLEST <= a && b <= LARGEST {
+        if let Some((h, l, e)) = fast_exp(b, ZERO) {
+            let one = pow2(-e);
+            let (n, nl) = joined(h, l, -one, ZERO);
+            let (d, dl) = joined(h, l, one, ZERO);
+            let (q, r) = quotient(n, nl, d, dl);
+            if q + r * CLEAR == q {
+                return f64::from_bits(q.copysign(x).to_bits());
+            }
+        }
+    }
+    tanh_rare(x)
+}
+
+/// [`tanh`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn tanh_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.tanh x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.tanh_nearest()
+}
+
+/// `e^x - 1`, as [`sinh`].
+#[total]
+#[inline]
+pub fn exp_m1(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.exp_m1 x) result }
+{
+    let z = Real::new(x);
+    let a = z.abs();
+    if SMALLEST <= a && a <= LARGEST {
+        if let Some((h, l, e)) = fast_exp(z, ZERO) {
+            if -FEW < e && e < FEW {
+                let up = pow2(e);
+                let (ah, al) = (h * up, l * up);
+                let (s, t) = if z > ZERO {
+                    joined(ah, al, -ONE, ZERO)
+                } else {
+                    joined(-ONE, ZERO, ah, al)
+                };
+                if s + t * CLEAR == s {
+                    return f64::from_bits(s.to_bits());
+                }
+            }
+        }
+    }
+    exp_m1_rare(x)
+}
+
+/// [`exp_m1`] where its rounding test fails, and for the arguments that it does not take.
+#[total]
+#[inline(never)]
+fn exp_m1_rare(x: f64) -> f64
+    ensures { specs.elementary.Nearest64 (specs.elementary.exp_m1 x) result }
+{
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    x.exp_m1_nearest()
 }

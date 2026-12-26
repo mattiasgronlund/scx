@@ -16,7 +16,7 @@ Accepted differences, each one with the same bits as its result:
  2. A constant is its value: the names and the expressions of constants may differ.
  3. `(A..=B).contains(&x)` is `(A <= x && x <= B)`.
  4. `(C).then(|| E)` is `if C { Some(E) } else { None }`.
- 5. `if let P = E && let Q = F { .. }`, with no `else`, is two nested `if let`.
+ 5. `if A && B && let P = E && C { .. }`, with no `else`, is `if A && B { if let P = E { if C { .. } } }`.
  6. `let (p, q) = at(&T, i);` is `let [p, q] = T[i];` and, later, `let (p, q) = row(p, q);`. If the
     Rust table has `u64` entries, it is `let [p, q] = at(&T, i).map(f64::from_bits);`.
  7. `fma(a, b, c)` is `a.mul_add(b, c)`.
@@ -243,7 +243,7 @@ class Value:
         file = home(self.unit, self.file, name)
         ts = one(self.unit, file, "const", name).ts
         eq = find(ts, (P["="],), 0)
-        kind = {"f64": "f", "Real": "f", "u64": "i"}.get(show(ts[3:eq]))
+        kind = {"f64": "f", "Real": "f", "u64": "i", "i32": "i"}.get(show(ts[3:eq]))
         if ts[2] != P[":"] or not kind:
             raise Differs(f"the type of the constant {name} is not known: {show(ts[:eq])}")
         inner = Value(self.unit, file, (*self.seen, name))
@@ -410,19 +410,26 @@ def then(ts, i):  # rule 4
 
 
 def chains(ts, i):  # rule 5
-    if not starts(ts, i, "if let"):
+    if ts[i] != word("if"):
         return None
     j = find(ts, (P["{"],), i)
-    k = end(ts, j)
     parts = split(ts[i + 1 : j], P["&&"])
-    if len(parts) == 1:
+    lets = [p[:1] == [word("let")] for p in parts]
+    if len(parts) == 1 or not any(lets):
         return None
-    if any(p[:1] != [word("let")] for p in parts) or ts[k : k + 1] == [word("else")]:
+    k = end(ts, j)
+    if ("p", "||") in ts[i:j] or ts[k : k + 1] == [word("else")]:
         raise Differs(f"a chain of `if let` has a form that no rule covers: {show(ts[i:j])}")
+    heads = []  # Each `let` alone, and the conditions between two of them together
+    for p, own in zip(parts, lets):
+        if heads and not own and heads[-1][:1] != [word("let")]:
+            heads[-1] += [P["&&"], *p]
+        else:
+            heads.append([*p])
     head = []
-    for p in parts:
+    for p in heads:
         head += [word("if"), *p, P["{"]]
-    return head + ts[j + 1 : k - 1] + [P["}"]] * len(parts), k
+    return head + ts[j + 1 : k - 1] + [P["}"]] * len(heads), k
 
 
 def fused(ts, i):  # rule 7

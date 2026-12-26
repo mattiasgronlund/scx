@@ -14,6 +14,24 @@ mod Joined
 mod Fast
 mod Top
 mod Two
+mod Joins
+mod Halves
+mod Powers
+mod Reals
+mod Hyper
+mod Odd
+mod HyperAnswers
+pub mod HyperGoals
+pub from Rattle.fmath_exp.crate.proofs.HyperGoals use
+    cosh-fast_exp-requires, cosh-halves-ah-requires, cosh-returns, cosh-returns-then-c-c, cosh_rare-returns,
+    cosh_rare-returns-then-is_nan, exp_m1-fast_exp-requires, exp_m1-overflow_neg, exp_m1-pow2-up-requires,
+    exp_m1-returns, exp_m1-returns-then-s-s, exp_m1_rare-returns, exp_m1_rare-returns-then-is_nan,
+    halves-overflow_sub-down, halves-overflow_sub-up, halves-pow2-down-requires, halves-pow2-up-requires,
+    halves-returns, joined-returns, quotient-returns, sinh-fast_exp-requires, sinh-halves-ah-requires,
+    sinh-returns, sinh-returns-then-s-s, sinh_cosh-fast_exp-requires, sinh_cosh-halves-ah-requires,
+    sinh_cosh-returns, sinh_cosh-returns-then-c-c, sinh_cosh_rare-returns, sinh_rare-returns,
+    sinh_rare-returns-then-is_nan, tanh-fast_exp-requires, tanh-overflow_neg-one, tanh-pow2-one-requires,
+    tanh-returns, tanh-returns-then-q-q, tanh_rare-returns, tanh_rare-returns-then-is_nan
 from Rattle.fmath_exp.crate.proofs.Fast use is_count, it, large_word, in_table, masked, returned
 from Rattle.fmath_exp.specs.Tables use exp2_i, exp2_j
 from Prim.Native.Nat use bit_and, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌

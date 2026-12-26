@@ -12,7 +12,8 @@ from Rattle.fmath_trig.crate.proofs.Kernel use bent, dropped
 from Rattle.fmath_trig.crate.proofs.Moves use Rest, furthest
 from Rattle.fmath_trig.crate.proofs.Places use quarter_on, rest_is, rest_near, rest_of
 from Rattle.fmath_trig.crate.proofs.Reduced use Counted, Left, counted, left, steps_of
-from Rattle.fmath_trig.crate.proofs.Sum use Parts, Summed, added, exact, high, low, part, summed, u, v
+from Rattle.fmath_trig.crate.proofs.Sum use Parts, Summed, exact, high, low, part, summed
+from Rattle.fmath_shared.specs.Computed use added, u, v
 from Rattle.fmath_trig.crate.proofs.Table use Row, angle_of, least, row_is
 from Rattle.fmath_trig.crate.proofs.Values use cosine_at, cosine_of, same_real, sine_at, sine_of, times
 from RattleFloats.Ieee use Float

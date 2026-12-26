@@ -118,7 +118,7 @@ pub decided : (x z h l r : Float) (e : ℤ) (bits : ℕ)
     → model.round_near h l e ≡ some r
     → model.from_bits bits ≡ r
     → Nearest64 (elementary.exp x) (of_bits binary64 bits)
-decided x z h l r e bits same (n, Z, is, (lo, hi), (H, L), (least, most, _), near) done back =
+decided x z h l r e bits same (n, Z, is, (lo, hi), (H, L), (least, most, _, _, _), near) done back =
     let R = result_good h H least l L most e n is lo hi r done in
     let (_, _, zero) = closed in
     let value : val z +ℚ val (lit 0) ≡ val z = Rat.lin zero (reify atom) unfold follows in tt in

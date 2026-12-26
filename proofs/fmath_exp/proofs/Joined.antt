@@ -136,7 +136,7 @@ moved x r k left count =
       lin (a & c & parts) (reify atom) unfold follows in tt)
 
 -- ---- All of it
-pub joined : (x r k a b s : ℚ) (e i j : ℕ) 
+pub sums_joined : (x r k a b s : ℚ) (e i j : ℕ) 
     → Q.abs (x -ℚ k *ℚ (c1 +ℚ c2) -ℚ r) ≤ℚ 1 // (2 ^ 73)
     → Q.abs k ≤ℚ nat 4190208
     → Q.abs r ≤ℚ 87 // 1000000
@@ -147,7 +147,7 @@ pub joined : (x r k a b s : ℚ) (e i j : ℕ)
     → (Q.𝟘 ≤ℚ b) × (b ≤ℚ nat 2)
     → Q.abs (s -ℚ taylor r *ℚ (a *ℚ b)) ≤ℚ 1 // (2 ^ 69)
     → rat {R = ℝ} s * rat (power e) - exp (rat x) ≤± rat (3 // (2 ^ 70)) * rat (power e)
-joined x r k a b s e i j left count size split A B a_in b_in near =
+sums_joined x r k a b s e i j left count size split A B a_in b_in near =
     let P : ℝ = rat (power e) in
     let positive : 𝟘 ≤ P = Real.rat_mono Q.𝟘 _ (Rat.lin (power-pos e) (reify atom) unfold follows in tt) in
     let K : ℝ = rat (k *ℚ 1 // 4096) * ln_2 in

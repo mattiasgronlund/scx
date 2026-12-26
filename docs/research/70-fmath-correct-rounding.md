@@ -102,7 +102,8 @@ a polynomial of degree 4, and a direct test of `lo` against half a gap less `2^-
   take the same time, on x86-64 and on wasm. `exp` returns infinity at once
   above 709.7827.., the last `x` with a finite result. Fushimi leaves `(709.7827.., 710)` to its
   slow phase. NaN results are the one quiet NaN.
-- **What stays.** `exp_core` serves the hyperbolic functions, `exp_m1` and `powf`.
+- **What stays.** `exp_core` serves the rare paths of the hyperbolic functions and of `exp_m1`, and
+  `powf`.
 
 **12-25: `exp2` uses the same path.** `by_ln2` gives `x ln(2)` in two parts, within `2^-90`, and
 `fast_exp` takes both. Its bound is `3 2^-70`, so the test for `2^-68` has room for that error. The copy
@@ -127,6 +128,21 @@ not this copy.
 - **Seen.** The old and the new `exp` agree bit for bit on random inputs over the domain, on
   x86-64, `x86-64-v3` and `wasm32-wasip1`, and on the vendored worst cases; so does the exact
   search on its own. The `exp` row of §6 is of the code before both changes.
+
+**12-26: `sinh`, `cosh`, `sinh_cosh`, `tanh` and `exp_m1` use the same path**, in `hyper_fast.rs`. A copy
+in Rattle is proved, with all five functions (`proofs/fmath_exp`). The table above and the first two rows
+of §4.2a now hold for the `*_rare` functions in `hyper.rs`. Those take over where the rounding test fails,
+and for the arguments that the fast path does not take.
+
+- **The estimate** is `e^a = (h + l) 2^e`, within `3 2^-70` of `2^e`, from `fast_exp`.
+- **`sinh`, `cosh`.** `halves` gives `e^a/2` and `e^-a/2`, each as a pair. The second one is a reciprocal
+  with one correction, so `(q + m)(h + l)` is within `2^-92` of 1. `joined` adds the two pairs.
+- **`tanh`** is `(e^2a - 1)/(e^2a + 1)`, with both parts times `2^-e`. The errors are `40 2^-68` of the first
+  part and `3 2^-68` of the second. The quotient is that of `tan`.
+- **`exp_m1`** joins `e^x` and -1. The larger one comes first.
+- **The bound** is `127 2^-68` of the result for each function, and the test allows for it.
+- **The limits.** `|x|` is from `1/32` to 40 (`cosh`: from 0; `tanh`: to 20). Below `1/32` the difference
+  loses too many digits.
 
 ### 4.2 `ln`, `log2`, `log10`
 

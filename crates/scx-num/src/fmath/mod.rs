@@ -23,9 +23,9 @@
 //! double-double for under 2%.
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
-//! `log2`, `log10`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos` and `tan`, whose
-//! rare paths in Rust have no proof there. `docs/research/70-fmath-correct-rounding.md` holds the
-//! design and each bound's proof.
+//! `log2`, `log10`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`, `sinh`,
+//! `cosh`, `sinh_cosh`, `tanh` and `exp_m1`, whose rare paths in Rust have no proof there.
+//! `docs/research/70-fmath-correct-rounding.md` holds the design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
 //! their own.
@@ -122,6 +122,15 @@
 //! | `cos` | 30.3 to 17.2 | 25.8 to 10.3 | 43.2 to 17.4 | 38.0 to 11.0 |
 //! | `sin_cos` | 36.4 to 21.4 | 33.2 to 15.2 | 61.0 to 21.3 | 55.3 to 15.8 |
 //! | `tan` | 46.4 to 27.8 | 36.4 to 19.7 | 70.0 to 32.2 | 55.9 to 22.8 |
+//! | `sinh` | 49.5 to 29.6 | 35.6 to 18.1 | 59.8 to 35.0 | 44.9 to 25.2 |
+//! | `cosh` | 50.0 to 31.3 | 34.3 to 18.5 | 52.7 to 31.8 | 38.6 to 21.8 |
+//! | `sinh_cosh` | 52.2 to 31.6 | 44.3 to 25.5 | 62.1 to 34.7 | 51.7 to 27.4 |
+//! | `tanh` | 55.4 to 31.1 | 41.3 to 20.2 | 62.1 to 35.6 | 47.1 to 25.4 |
+//! | `exp_m1` | 37.8 to 22.9 | 25.2 to 13.5 | 41.9 to 22.7 | 27.7 to 15.5 |
+//!
+//! Above 40 (`tanh`: above 20), the last five take their old paths. That costs the same as before on x86-64. On
+//! wasm32, `sinh` is slower there (34.9 to 46.7 waiting, 24.2 to 34.9 independent), and so is
+//! `exp_m1` (36.3 to 45.0, 24.1 to 34.5). The cause is not known.
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -151,6 +160,7 @@ mod exp;
 mod fast_check;
 mod gamma;
 mod hyper;
+mod hyper_fast;
 mod inverse;
 mod ln_table;
 mod log;
@@ -175,7 +185,7 @@ pub fn exp(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn exp_m1(x: f64) -> f64 {
-    hyper::exp_m1(x)
+    hyper_fast::exp_m1(x)
 }
 
 /// `2^x`.
@@ -344,28 +354,28 @@ pub fn atan2(y: f64, x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn sinh(x: f64) -> f64 {
-    hyper::sinh(x)
+    hyper_fast::sinh(x)
 }
 
 /// The hyperbolic cosine.
 #[inline]
 #[must_use]
 pub fn cosh(x: f64) -> f64 {
-    hyper::cosh(x)
+    hyper_fast::cosh(x)
 }
 
 /// `(sinh(x), cosh(x))`, the bits of [`sinh`] and [`cosh`], for less than the cost of both.
 #[inline]
 #[must_use]
 pub fn sinh_cosh(x: f64) -> (f64, f64) {
-    hyper::sinh_cosh(x)
+    hyper_fast::sinh_cosh(x)
 }
 
 /// The hyperbolic tangent.
 #[inline]
 #[must_use]
 pub fn tanh(x: f64) -> f64 {
-    hyper::tanh(x)
+    hyper_fast::tanh(x)
 }
 
 /// The inverse hyperbolic sine.

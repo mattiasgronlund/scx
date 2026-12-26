@@ -107,7 +107,7 @@ pub(super) fn sin_cos(x: f64) -> (f64, f64) {
 
 /// `(h + l)/(g + m)` as a pair.
 #[inline]
-fn quotient(h: f64, l: f64, g: f64, m: f64) -> (f64, f64) {
+pub(super) fn quotient(h: f64, l: f64, g: f64, m: f64) -> (f64, f64) {
     let inverse = ONE / g;
     let q = h * inverse;
     let p = q * g;
