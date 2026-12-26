@@ -1,0 +1,14 @@
+-- What `powi` promises, and what its parts compute.
+pub mod Model
+pub use Rattle.fmath_powi.specs.Model as model
+from Prim.Native.Nat use ◌≤◌
+from Rattle.core.specs.Numbers.Elementary use AlmostNearest64, Nearest64, powf
+from RattleFloats.Ieee use binary64, of_int
+from RattleIeee.Float use Float
+from RattleIntegers.Integer use magnitude, ℤ
+
+-- The nearest double, but that for |n| above 17 a power within a part in 2 ^ 1000 of a tie may count as that tie.
+abbrev pub IsPowi : (x : Float) (n : ℤ) (result : Float) → Type 0
+IsPowi x n result =
+    AlmostNearest64 (powf x (of_int binary64 n)) result
+    × (magnitude n ≤ 17 → Nearest64 (powf x (of_int binary64 n)) result)

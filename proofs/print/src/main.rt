@@ -1,7 +1,8 @@
 //! Prints `exp`, `exp2`, `cbrt`, `ln`, `log2`, `log10`, `ln_1p`, `atan`, `asin`, `acos`, `sin`, `cos`, `tan`,
 //! `sin_cos`, `sinh`, `cosh`, `tanh`, `exp_m1`, `sinh_cosh`, `asinh`, `acosh` and `atanh` of 200,000
 //! arguments as bits, and `hypot`, `atan2` and `powf` of each one and the argument before it, to compare with the
-//! Rust code. The last column is `powf` of a base from 1/2 to 2.
+//! Rust code. It also prints `powf` of a base from 1/2 to 2, and two results of `powi`, for a small exponent and
+//! for one of up to 4,096.
 
 /// The bits, with the one NaN of the Rust code: the NaN of Rattle's own `powf` has another sign.
 fn one_nan(v: f64) -> u64 {
@@ -27,8 +28,11 @@ fn main() {
         let base = f64::from_bits((bits & 0x001f_ffff_ffff_ffff) | 0x3fe0_0000_0000_0000);
         let (s2, c2) = fmath_trig::sin_cos(x);
         let (sh, ch) = fmath_exp::sinh_cosh(x);
+        // From 1 to 1.125, so that the large powers are in the range of `f64`
+        let z = f64::from_bits((bits & 0x0001_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
+        let (few, many) = ((bits % 16) as i32 - 8, (bits / 16 % 8192) as i32 - 4096);
         println!(
-            "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}",
+            "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}",
             bits,
             fmath_exp::exp(x).to_bits(),
             fmath_exp::exp2(x).to_bits(),
@@ -57,7 +61,9 @@ fn main() {
             fmath_root::hypot(x, y).to_bits(),
             fmath_angle::atan2(x, y).to_bits(),
             one_nan(fmath_power::powf(x, y)),
-            one_nan(fmath_power::powf(base, y))
+            one_nan(fmath_power::powf(base, y)),
+            fmath_powi::powi(x, few).to_bits(),
+            fmath_powi::powi(z, many).to_bits()
         );
         last = bits;
         n += 1;

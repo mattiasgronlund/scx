@@ -324,6 +324,21 @@ an exact search on integers (`exact_root.rs`).
 
 ### 4.6 `powi`, `powf`
 
+**12-26: `powi` has a fast path of its own**, in `whole_power.rs`. A copy in Rattle is proved
+(`proofs/fmath_powi`). The bullet on `powi` below now holds for `powi_rare` in `pow.rs`.
+
+- **The method** is repeated squaring from the top bit of `|n|`, on a pair `(h, l)`. A negative `n` ends
+  with a reciprocal that has one correction.
+- **The bound.** After the power `k`, `|l|` is at most `(k 2^-51 - 2^-52) |h|`. The error of the pair is
+  within the square of that factor, times `|h|`: below `2^-78` for `k` up to 4,096.
+- **The test** is that of `hypot`, `h + l (1 + 129 2^-18) == h`.
+- **The limits.** `|n|` is at most 4,096, and `x^|n|` is from `2^-900` to `2^900`. Every step moves away
+  from 1. So a last power in this range shows that no step before it lost bits or overflowed.
+- **What is proved.** The result is the double nearest to `x^n` for `|n|` up to 17. For the other `n`,
+  a power within a part in `2^1000` of a tie may count as that tie, as in Rattle's `powf_almost_nearest`.
+- **Cost.** §6 has the old code. The `fmath` docs have the new times, also for the powers outside the
+  range, which are slower than before.
+
 - **`powi`.** The radius is `(|n| + 1) 2^-102`. Each `dd::mul` of normalised pairs is within
   `2^-103`. Squaring doubles a relative error, so the `j`-th square is within `(2^j - 1) 2^-103`.
   The products for the set bits of `|n|` sum to at most `|n| 2^-103`, and the reciprocal adds one

@@ -1,0 +1,181 @@
+-- Two numbers of few bits that are nearly the same are the same.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌-◌ as ◌-ℕ◌, ◌<◌ as ◌<ℕ◌, ◌^◌ as ◌^ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.core.specs.Numbers.Elementary.Marks use digits, place, twos
+from Rattle.fmath_powi.crate.proofs.Moves use power-add
+from Rattle.fmath_shared.specs.Steps use ◌≤±◌
+from RattleFloats.Ieee use Float, binary64, down, fin, fits, up
+from RattleFloats.Proofs.Exact use //_pos
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use pow-add, pow_mono, pow_pos
+from RattleFloats.Value use val
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Nat use mul-le-mul_left, mul-lt-mul_of_pos_right
+from std.Bool use false
+use reals.Solver.Order as Order
+from reals.Rational.Dec use T
+from reals.Rational.Rat use nat, ℚ, ℚ_set, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌^◌, ◌≤◌
+from reals.Rational.RatLaws use //-mul, nat-add, nat-mul, nat_mono, ℚ_algebra, ≤_antisymm
+from std.Logic use inl, inr, ∥∥₁_elim
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- q is a number of at most that many bits by a power of 2.
+pub record Dyadic (bits : ℕ) (q : ℚ) : Type 0 where
+  pub number : ℕ
+  pub ups : ℕ
+  pub downs : ℕ
+  pub small : number <ℕ 2 ^ℕ bits
+  pub is : q * nat (2 ^ℕ downs) ≡ nat number * nat (2 ^ℕ ups)
+
+two-power : (a b : ℕ) → nat (2 ^ℕ (a +ℕ b)) ≡ nat (2 ^ℕ a) * nat (2 ^ℕ b)
+two-power a b = ap nat (pow-add 2 a b) ∙ nat-mul _ _
+
+below : {a b c d : ℕ} → a <ℕ c → b <ℕ d → a *ℕ b <ℕ c *ℕ d
+below {a} {b} {c} {d} h k =
+    native.Nat.lt_of_le_of_lt (mul-le-mul_left {m = b} {n = d} a (omega only k))
+      (mul-lt-mul_of_pos_right {m = a} {n = c} {k = d} h (omega only k))
+
+pub both : {a b : ℕ} {p q : ℚ} → Dyadic a p → Dyadic b q → Dyadic (a +ℕ b) (p * q)
+both {a} {b} {p} {q} P Q = record {
+  number = P.number *ℕ Q.number;
+  ups = P.ups +ℕ Q.ups;
+  downs = P.downs +ℕ Q.downs;
+  small = subst (λ z. P.number *ℕ Q.number <ℕ z) (sym (pow-add 2 a b)) (below P.small Q.small);
+  is =
+      lin
+        (multiple (p * q) (two-power P.downs Q.downs) & multiple (q * nat (2 ^ℕ Q.downs)) P.is
+          & multiple (nat P.number * nat (2 ^ℕ P.ups)) Q.is
+          & multiple (nat (P.number *ℕ Q.number)) (two-power P.ups Q.ups)
+          & multiple (nat (2 ^ℕ P.ups) * nat (2 ^ℕ Q.ups)) (nat-mul P.number Q.number))
+        (reify atom) unfold follows in tt;
+}
+
+pub unit : Dyadic 1 𝟙
+unit = record { number = 1; ups = 0; downs = 0; small = omega; is = ring (reify atom) unfold alike in tt; }
+
+pub raised : {a : ℕ} {q : ℚ} → Dyadic a q → (n : ℕ) → Dyadic (1 +ℕ n *ℕ a) (q ^ n)
+raised {a} {q} Q zero = subst (λ (k : ℕ). Dyadic k 𝟙) {x = 1} omega unit
+raised {a} {q} Q (suc n) =
+    subst (λ (k : ℕ). Dyadic k (q ^ suc n)) (go n a) (both Q (raised Q n))
+  where
+    go : (n a : ℕ) → a +ℕ (1 +ℕ n *ℕ a) ≡ 1 +ℕ suc n *ℕ a
+    go n a = grind
+
+-- ---- A float's size, and a mark
+
+pub of_float : (m : ℕ) (e : ℤ) → m <ℕ 2 ^ℕ 53 → Dyadic 53 (val (fin false m e))
+unfolding val
+of_float m (pos k) few = record {
+  number = m;
+  ups = k;
+  downs = 0;
+  small = few;
+  is = lin (nat-mul m (2 ^ℕ k)) (reify atom) unfold follows in tt;
+}
+of_float m (negsuc k) few = record {
+  number = m;
+  ups = 0;
+  downs = suc k;
+  small = few;
+  is = lin (//-mul (m *ℕ 1) (2 ^ℕ suc k) (pow_pos (suc k)) & nat-mul m 1) (reify atom) unfold follows in tt;
+}
+
+pub of_mark : (mark : ℕ) → Dyadic 54 (place mark)
+unfolding place
+of_mark mark = record {
+  number = digits mark;
+  ups = twos mark;
+  downs = 1075;
+  small = omega;
+  is =
+      lin (multiple (nat (digits mark *ℕ 2 ^ℕ twos mark)) (//-mul 1 (2 ^ℕ 1075) (pow_pos 1075)) & nat-mul (digits mark) (2 ^ℕ twos mark))
+        (reify atom) unfold follows in tt;
+}
+
+-- ---- Nearly the same
+
+whole_apart : (a b : ℕ) → nat a - nat b ≤± 1 // 2 → a ≡ b
+whole_apart a b h = omega only (up, down)
+  where
+    up : ¬ (a +ℕ 1 ≤ℕ b)
+    up less = lin (h & nat_mono (a +ℕ 1) b less & nat-add a 1) (reify atom) unfold follows in tt
+
+    down : ¬ (b +ℕ 1 ≤ℕ a)
+    down less = lin (h & nat_mono (b +ℕ 1) a less & nat-add b 1) (reify atom) unfold follows in tt
+
+cancel : (p q t : ℚ) → 𝟘 < t → p * t ≡ q * t → p ≡ q
+cancel p q t some e =
+    ≤_antisymm _ _ (Order.mul_cancel ℚ_algebra p q t some (lin e (reify atom) unfold follows in tt))
+      (Order.mul_cancel ℚ_algebra q p t some (lin e (reify atom) unfold follows in tt))
+
+-- The same power of 2 in both, and more of them in one
+aligned : (a b i d : ℕ) (p q t : ℚ)
+    → b <ℕ 2 ^ℕ 990
+    → 𝟘 < t
+    → p * t ≡ nat a * nat (2 ^ℕ d) * nat (2 ^ℕ i)
+    → q * t ≡ nat b * nat (2 ^ℕ i)
+    → p - q ≤± 1 // (2 ^ℕ 995) * q
+    → p ≡ q
+aligned a b i d p q t few some P Q near =
+    let I : 𝟘 < nat (2 ^ℕ i) = //_pos (2 ^ℕ i) 1 (pow_pos i) omega in
+    let small : nat b ≤ nat (2 ^ℕ 990) = nat_mono _ _ (omega only few) in
+    let A = nat (a *ℕ 2 ^ℕ d) in
+    let P' : p * t ≡ A * nat (2 ^ℕ i) = lin (P & multiple (nat (2 ^ℕ i)) (nat-mul a (2 ^ℕ d))) (reify atom) unfold follows in tt in
+    let T : 𝟘 ≤ t = lin some (reify atom) unfold follows in tt in
+    let above : A - nat b ≤ 1 // (2 ^ℕ 995) * nat b =
+      Order.mul_cancel ℚ_algebra _ _ (nat (2 ^ℕ i)) I (lin (near.1 ✕ T & P' & Q) (reify atom) unfold follows in tt) in
+    let under : nat b - A ≤ 1 // (2 ^ℕ 995) * nat b =
+      Order.mul_cancel ℚ_algebra _ _ (nat (2 ^ℕ i)) I (lin (near.0 ✕ T & P' & Q) (reify atom) unfold follows in tt) in
+    let same =
+      whole_apart (a *ℕ 2 ^ℕ d) b (lin (above & under & small) (reify atom) unfold follows in tt) in
+    cancel p q t some (P' ∙ ap (λ n. nat n * nat (2 ^ℕ i)) same ∙ sym Q)
+
+pub apart : {a b : ℕ} {p q : ℚ}
+    → Dyadic a p
+    → Dyadic b q
+    → a ≤ℕ 990
+    → b ≤ℕ 990
+    → 𝟘 ≤ q
+    → p - q ≤± 1 // (2 ^ℕ 1000) * q
+    → p ≡ q
+apart {a} {b} {p} {q} P Q A B positive near = ∥∥₁_elim (native.Nat.le_total i j) (ℚ_set _ _) λ way. elim way [
+  | inl more ↦ sym (
+      aligned Q.number P.number i (j -ℕ i) q p t (few P.number a P.small A) T
+        (lin (Q' & multiple (nat Q.number) (split i j more)) (reify atom) unfold follows in tt) P'
+        (lin (near & positive) (reify atom) unfold follows in tt))
+  | inr more ↦
+      aligned P.number Q.number j (i -ℕ j) p q t (few Q.number b Q.small B) T
+        (lin (P' & multiple (nat P.number) (split j i more)) (reify atom) unfold follows in tt) Q'
+        (lin (near & positive) (reify atom) unfold follows in tt)
+]
+  where
+    i : ℕ
+    i = P.ups +ℕ Q.downs
+
+    j : ℕ
+    j = Q.ups +ℕ P.downs
+
+    t : ℚ
+    t = nat (2 ^ℕ (P.downs +ℕ Q.downs))
+
+    T : 𝟘 < t
+    T = //_pos (2 ^ℕ (P.downs +ℕ Q.downs)) 1 (pow_pos (P.downs +ℕ Q.downs)) omega
+
+    P' : p * t ≡ nat P.number * nat (2 ^ℕ i)
+    P' =
+        lin
+          (multiple p (two-power P.downs Q.downs) & multiple (nat (2 ^ℕ Q.downs)) P.is
+            & multiple (nat P.number) (two-power P.ups Q.downs))
+          (reify atom) unfold follows in tt
+
+    Q' : q * t ≡ nat Q.number * nat (2 ^ℕ j)
+    Q' =
+        lin
+          (multiple q (two-power P.downs Q.downs) & multiple (nat (2 ^ℕ P.downs)) Q.is
+            & multiple (nat Q.number) (two-power Q.ups P.downs))
+          (reify atom) unfold follows in tt
+
+    few : (n c : ℕ) → n <ℕ 2 ^ℕ c → c ≤ℕ 990 → n <ℕ 2 ^ℕ 990
+    few n c h k = native.Nat.lt_of_lt_of_le h (pow_mono k)
+
+    split : (i j : ℕ) → i ≤ℕ j → nat (2 ^ℕ j) ≡ nat (2 ^ℕ (j -ℕ i)) * nat (2 ^ℕ i)
+    split i j h = ap (λ (k : ℕ). nat (2 ^ℕ k)) {y = j -ℕ i +ℕ i} (omega only h) ∙ two-power (j -ℕ i) i

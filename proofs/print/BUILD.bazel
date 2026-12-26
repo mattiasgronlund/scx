@@ -8,6 +8,7 @@ rattle_binary(
         "//fmath_exp",
         "//fmath_log",
         "//fmath_power",
+        "//fmath_powi",
         "//fmath_root",
         "//fmath_trig",
         "@rattle//library/std",

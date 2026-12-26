@@ -1,0 +1,171 @@
+-- From the rounding of the power to the promise of `powi`
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌^◌ as ◌^ℕ◌, ◌≤◌ as ◌≤ℕ◌
+use Rattle.core.specs.Numbers.Elementary as It
+from Rattle.core.specs.Numbers.Elementary use
+    AlmostNearest64, AlmostRounds, Nearest64, Outcome, a_nan, exactly, extreme, near, one_of, powf
+from Rattle.fmath_powi.crate.proofs.Clause use abs-int, clause, one
+from Rattle.fmath_powi.crate.proofs.Raised use IsRaised, raised_of
+from Rattle.fmath_powi.crate.proofs.Settled use settled
+from Rattle.fmath_powi.specs use IsPowi
+from RattleFloats.Ieee use Float, binary64, fin, fits, inf, nan, of_int
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Proofs.FloatOps use val-zero
+from RattleFloats.Proofs.Real use rat_mono
+from RattleFloats.Proofs.Rounds use Rounds-one, Rounds-unique
+from RattleFloats.Proofs.Whole use int, of_int_exact
+from RattleFloats.Rounds use Rounds
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from RattleFloats.Value use IsFinite, val
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ
+from RattleSep.Proofs.Ieee.Fits use round-fits
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use rat
+from reals.Rational.Dec use T
+from reals.Rational.Rat use abs, computes, ℚ, 𝟘, 𝟙, ◌*◌, ◌^◌
+from reals.Rational.RatLaws use ℚ_algebra, ≤_antisymm
+use reals.Solver.Order as Order
+from Rattle.core.specs.Lemmas.Numbers.Elementary.Basics use size_pos, size_val
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev the : ℤ → Float
+the n = of_int binary64 n
+
+pub one-powf : (y : Float) → powf one y ≡ one_of false
+one-powf (nan _ _ _) = refl
+one-powf (inf _) = refl
+one-powf (fin _ zero _) = refl
+one-powf (fin _ (suc _) _) = refl
+
+one-val : val one ≡ 𝟙
+one-val = ≤_antisymm _ _ (unfold val computes in tt) unfold val computes in tt
+
+one-raised : (n : ℕ) → 𝟙 ^ n ≡ 𝟙
+one-raised zero = refl
+one-raised (suc n) = lin (one-raised n) (reify atom) unfold follows in tt
+
+power_of_one : (n : ℤ) (Z : ℚ) → IsRaised 𝟙 n Z → Z ≡ 𝟙
+unfolding IsRaised
+power_of_one (pos k) Z is = is ∙ one-raised k
+power_of_one (negsuc k) Z is = lin (is & multiple Z (one-raised (suc k))) (reify atom) unfold follows in tt
+
+rounds_one : (r : Float) → Rounds binary64 (rat 𝟙) r → r ≡ one
+rounds_one r h =
+    Rounds-unique binary64 (rat 𝟙) r one h
+      (Rounds-one binary64 (rat 𝟙) (rat_mono _ _ (lin tt (reify atom) unfold follows in tt))
+        (rat_mono _ _ (lin tt (reify atom) unfold follows in tt)))
+
+pub weaker : (o : Outcome) (r : Float) → Nearest64 o r → AlmostNearest64 o r
+unfolding AlmostRounds
+weaker a_nan r h = h
+weaker (exactly _) r h = h
+weaker (near _) r h = λ none. none (inl h)
+
+-- Any power that rounds so is what `powi` promises.
+pub promised : (x : Float) (n : ℤ) (Z : ℚ) (r : Float)
+    → Good x
+    → ¬ (val x ≡ 𝟘)
+    → (1 ≤ℕ magnitude n) × (magnitude n ≤ℕ 2 ^ℕ 53)
+    → IsRaised (val x) n Z
+    → Rounds binary64 (rat Z) r
+    → IsPowi x n r
+promised x n Z r X some (whole, few) raised rounds = (weaker _ r strong, λ _. strong)
+  where
+    strong : Nearest64 (powf x (the n)) r
+    strong =
+        let (Y, is) = of_int_exact n few in
+        elim (clause x (the n) n Z X.0 some Y is whole raised) [
+          | inl e ↦ subst (λ (o : Outcome). Nearest64 o r) (sym e) rounds
+          | inr same ↦
+              let unit : Z ≡ 𝟙 = power_of_one n Z (subst (λ q. IsRaised q n Z) (ap val same ∙ one-val) raised) in
+              subst (λ (o : Outcome). Nearest64 o r) (sym (ap (λ z. powf z (the n)) same ∙ one-powf (the n)))
+                (rounds_one r (subst (λ q. Rounds binary64 (rat q) r) unit rounds))
+        ]
+
+-- ---- The rare path
+
+abbrev Plain : Outcome → Type 0
+Plain a_nan = Unit
+Plain (exactly _) = Unit
+Plain (near _) = ⊥
+
+from_plain : (o : Outcome) (r : Float) → Plain o → AlmostNearest64 o r → Nearest64 o r
+from_plain a_nan r _ h = h
+from_plain (exactly _) r _ h = h
+from_plain (near _) r never _ = absurd never
+
+plain_extreme : (s large : Bool) → Plain (extreme s large)
+plain_extreme s true = tt
+plain_extreme s false = tt
+
+plain_inf : (s : Bool) (y : Float) → Plain (powf (inf s) y)
+plain_inf s (nan _ _ _) = tt
+plain_inf s (inf t) = plain_extreme _ _
+plain_inf s (fin _ zero _) = tt
+plain_inf s (fin _ (suc _) _) = plain_extreme _ _
+
+plain_nan : (s q : Bool) (p : ℕ) (y : Float) → Plain (powf (nan s q p) y)
+plain_nan s q p (nan _ _ _) = tt
+plain_nan s q p (inf _) = tt
+plain_nan s q p (fin _ zero _) = tt
+plain_nan s q p (fin _ (suc _) _) = tt
+
+plain_zero : (s : Bool) (e : ℤ) (t : Bool) (k : ℕ) (d : ℤ) → Plain (powf (fin s zero e) (fin t k d))
+plain_zero s e t zero d = tt
+plain_zero s e t (suc k) d = plain_extreme _ _
+
+plain_power : (x : Float) (t : Bool) (d : ℤ) → Plain (powf x (fin t zero d))
+plain_power x t d = tt
+
+finite_plain : (s : Bool) (e : ℤ) (y : Float) → IsFinite y → Plain (powf (fin s zero e) y)
+finite_plain s e (fin t k d) _ = plain_zero s e t k d
+finite_plain s e (inf _) never = absurd never
+finite_plain s e (nan _ _ _) never = absurd never
+
+zero_is : the (pos 0) ≡ fin false 0 (pos 0)
+zero_is = refl
+
+pub not_zero : (s : Bool) (m : ℕ) (e : ℤ) → ¬ (val (fin s (suc m) e) ≡ 𝟘)
+not_zero s m e is =
+    size_pos m e
+      (Order.≤_of_≡ ℚ_algebra _ _
+        (sym (size_val s (suc m) e) ∙ ap abs is ∙ Order.abs_of_nonneg ℚ_algebra 𝟘 (Order.≤_refl ℚ_algebra 𝟘)))
+
+mod _ (n : ℤ) (few : magnitude n ≤ℕ 17) (r : Float) where
+  settled_finite : (s : Bool) (m : ℕ) (e : ℤ)
+      → T (fits binary64 (fin s (suc m) e))
+      → 1 ≤ℕ magnitude n
+      → AlmostNearest64 (powf (fin s (suc m) e) (the n)) r
+      → Nearest64 (powf (fin s (suc m) e) (the n)) r
+  settled_finite s m e fine whole h =
+      let x = fin s (suc m) e in
+      let (Z, raised) = raised_of (val x) (not_zero s m e) n in
+      let (Y, is) = of_int_exact n (omega only few) in
+      elim (clause x (the n) n Z tt (not_zero s m e) Y is whole raised) [
+        | inl e ↦
+            subst (λ (o : Outcome). Nearest64 o r) (sym e)
+              (settled x n Z r (tt, fine) few raised (subst (λ (o : Outcome). AlmostNearest64 o r) e h))
+        | inr same ↦
+            let is_one = ap (λ z. powf z (the n)) same ∙ one-powf (the n) in
+            subst (λ (o : Outcome). Nearest64 o r) (sym is_one) (subst (λ (o : Outcome). AlmostNearest64 o r) is_one h)
+      ]
+
+strong : (x : Float) (n : ℤ) (r : Float)
+    → T (fits binary64 x)
+    → magnitude n ≤ℕ 17
+    → AlmostNearest64 (powf x (the n)) r
+    → Nearest64 (powf x (the n)) r
+strong (nan s q p) n r _ _ h = from_plain _ r (plain_nan s q p (the n)) h
+strong (inf s) n r _ _ h = from_plain _ r (plain_inf s (the n)) h
+strong (fin s zero e) n r _ few h = from_plain _ r (finite_plain s e (the n) (of_int_exact n (omega only few)).0.0) h
+strong (fin s (suc m) e) (pos zero) r _ _ h = h
+strong (fin s (suc m) e) (pos (suc k)) r fine few h = settled_finite (pos (suc k)) few r s m e fine omega h
+strong (fin s (suc m) e) (negsuc k) r fine few h = settled_finite (negsuc k) few r s m e fine omega h
+
+pub from_rare : (x : Float) (n : ℤ) (r : Float)
+    → T (fits binary64 x)
+    → AlmostNearest64 (powf x (the n)) r
+    → IsPowi x n r
+from_rare x n r fine h = (h, λ small. strong x n r fine small h)

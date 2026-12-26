@@ -24,8 +24,8 @@
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
 //! `log2`, `log10`, `ln_1p`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`,
-//! `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh`, `atanh` and `powf`, whose rare
-//! paths in Rust have no proof there.
+//! `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh`, `atanh`, `powi` and `powf`,
+//! whose rare paths in Rust have no proof there.
 //! `docs/research/70-fmath-correct-rounding.md` holds the design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
@@ -134,6 +134,8 @@
 //! | `acosh` | 61.5 to 25.9 | 49.7 to 18.1 | 74.8 to 34.5 | 60.3 to 22.4 |
 //! | `atanh` | 61.5 to 27.0 | 50.0 to 17.7 | 78.0 to 32.1 | 68.5 to 22.3 |
 //! | `powf` | 75.5 to 36.0 | 61.7 to 27.6 | 84.6 to 39.9 | 77.6 to 32.2 |
+//! | `powi`, `n` = 3 | 22.0 to 14.1 | 19.2 to 9.1 | 35.1 to 12.5 | 31.1 to 8.5 |
+//! | `powi`, `n` from -8 to 8 | 27.8 to 20.0 | 29.2 to 22.4 | 42.2 to 21.1 | 38.7 to 21.5 |
 //!
 //! Above 40 (`tanh`: above 20), `sinh` to `exp_m1` take their old paths. That costs the same as before on x86-64. On
 //! wasm32, `sinh` is slower there (34.9 to 46.7 waiting, 24.2 to 34.9 independent), and so is
@@ -142,7 +144,10 @@
 //! above `2^400` costs up to 1.7 ns more. `powf` is slower where its fast path gives nothing: by 8 to
 //! 10 ns for `x = 1` and for `y = 0` (1.4 to 10.2 and 1.7 to 10.6 on x86-64), and by 10 to 14 ns for an
 //! overflow or an underflow to 0 (22.3 to 32.7). For a subnormal result it is up to 18% slower. For `x < 0` it
-//! is the same on x86-64 and up to 11% slower on wasm32.
+//! is the same on x86-64 and up to 11% slower on wasm32. `powi` is slower where `x^|n|` is outside `2^-900` to
+//! `2^900`, because it then takes both paths: `x^7` 30.5 to 40.1 waiting and 25.7 to 37.0
+//! independent on x86-64, and at worst (`x^-20`) 38.5 to 68.8 independent. Above `|n|` = 4,096
+//! it takes its old path, at up to 2 ns more.
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,
@@ -186,6 +191,7 @@ mod trig;
 mod wave;
 #[rustfmt::skip]
 mod wave_table;
+mod whole_power;
 
 /// `e^x`.
 #[inline]
@@ -438,7 +444,7 @@ pub fn cbrt(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn powi(x: f64, n: i32) -> f64 {
-    pow::powi(x, n)
+    whole_power::powi(x, n)
 }
 
 /// `x^y`.

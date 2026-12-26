@@ -84,7 +84,7 @@ closely = record {
 -- A pair that is ready for the test.
 pub record IsReady (sum : D.Double) : Type 0 where
   pub good : Good sum.0 × Good sum.1
-  pub range : (1 // (2 ^ 100) ≤ℚ Q.abs (val sum.0)) × (Q.abs (val sum.0) ≤ℚ nat (2 ^ 1000))
+  pub range : (1 // (2 ^ 950) ≤ℚ Q.abs (val sum.0)) × (Q.abs (val sum.0) ≤ℚ nat (2 ^ 1000))
   pub low : val sum.1 ≤± 1 // (2 ^ 52) *ℚ Q.abs (val sum.0)
 
 -- Two numbers around all that the error allows. Both round to the high part.

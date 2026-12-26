@@ -1,0 +1,105 @@
+-- A power of at most 17 factors is never so near a tie that it can count as one, but for the tie itself.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌<◌ as ◌<ℕ◌, ◌^◌ as ◌^ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.core.specs.Lemmas.Numbers.Elementary.Basics use size_val
+from Rattle.core.specs.Numbers.Elementary use AlmostRounds
+from Rattle.core.specs.Numbers.Elementary.Marks use place
+from Rattle.fmath_powi.crate.proofs.Dyadic use Dyadic, apart, both, of_float, of_mark, raised, unit
+from Rattle.fmath_powi.crate.proofs.Raised use IsRaised, power-pos
+from Rattle.fmath_shared.specs.Pairs use size_moves
+from Rattle.fmath_shared.specs.Steps use of_abs, ◌≤±◌
+from RattleFloats.Ieee use Float, binary64, fin, fits, inf, nan
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Proofs.Held use abs_cases
+from RattleFloats.Proofs.Real use rat-mul, rat-sub, rat_mono, rat_reflects, ℝ_algebra
+from RattleFloats.Proofs.Sizes use rat-abs
+from RattleFloats.Rounds use Rounds, Within, bit, round_rat
+from RattleFloats.Solve.Rat use alike, atom, follows, lin, multiple, ring, ◌&◌, ◌✕◌
+from RattleFloats.Value use val
+from RattleIntegers.Integer use magnitude, negsuc, pos, ℤ
+from RattleSep.Proofs.Ieee.Class use fits→Proper
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+use reals.Field.CompleteField as R
+from reals.Field.CompleteField use rat
+from reals.Rational.Dec use T
+from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌^◌, ◌≤◌
+from reals.Rational.RatLaws use ≤_antisymm, ≤_dec, ℚ_algebra
+use reals.Solver.Order as Order
+from std.Bool use Bool
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+few_digits : (s : Bool) (m : ℕ) (e : ℤ) → T (fits binary64 (fin s m e)) → m <ℕ 2 ^ℕ 53
+few_digits s zero e h = omega
+few_digits s (suc m) e h = omega only (fits→Proper binary64 s m e h).1
+
+of_good : (x : Float) → Good x → Dyadic 53 (abs (val x))
+of_good (nan _ _ _) (never, _) = absurd never
+of_good (inf _) (never, _) = absurd never
+of_good (fin s m e) (_, h) = subst (Dyadic 53) (sym (size_val s m e)) (of_float m e (few_digits s m e h))
+
+power-abs : (q : ℚ) (n : ℕ) → abs (q ^ n) ≡ abs q ^ n
+power-abs q zero = Order.abs_of_nonneg ℚ_algebra 𝟙 (lin tt (reify atom) unfold follows in tt)
+power-abs q (suc n) = Order.abs-mul ℚ_algebra q (q ^ n) ∙ ap (λ z. abs q * z) (power-abs q n)
+
+near_sizes : (q Z : ℚ) → abs (q - Z) ≤ bit 1000 * abs Z → abs q - abs Z ≤± 1 // (2 ^ℕ 1000) * abs Z
+near_sizes q Z h =
+    size_moves q Z _ (lin (of_abs _ _ h) (reify atom) unfold follows in tt)
+
+same_sign : (q Z : ℚ) → abs (q - Z) ≤ bit 1000 * abs Z → abs q ≡ abs Z → q ≡ Z
+same_sign q Z h e = elim (abs_cases q) [
+  | inl p ↦ elim (abs_cases Z) [
+      | inl r ↦ lin (p & r & e) (reify atom) unfold follows in tt
+      | inr r ↦ ≤_antisymm _ _ (lin (p & r & e & of_abs _ _ h) (reify atom) unfold follows in tt) (lin (p & r & e & of_abs _ _ h) (reify atom) unfold follows in tt)
+    ]
+  | inr p ↦ elim (abs_cases Z) [
+      | inl r ↦ ≤_antisymm _ _ (lin (p & r & e & of_abs _ _ h) (reify atom) unfold follows in tt) (lin (p & r & e & of_abs _ _ h) (reify atom) unfold follows in tt)
+      | inr r ↦ lin (p & r & e) (reify atom) unfold follows in tt
+    ]
+]
+
+same_size : (x : Float) (n : ℤ) (Z q : ℚ) (mark : ℕ)
+    → Good x
+    → magnitude n ≤ℕ 17
+    → IsRaised (val x) n Z
+    → abs q ≡ place mark
+    → abs q - abs Z ≤± 1 // (2 ^ℕ 1000) * abs Z
+    → abs q ≡ abs Z
+unfolding IsRaised
+same_size x (pos k) Z q mark X few is at near =
+    apart (subst (Dyadic 54) (sym at) (of_mark mark))
+      (subst (Dyadic (1 +ℕ k *ℕ 53)) (sym (ap abs is ∙ power-abs (val x) k)) (raised (of_good x X) k))
+      omega (omega only few) (Order.abs_nonneg ℚ_algebra Z) near
+same_size x (negsuc k) Z q mark X few is at near =
+    let W = abs (val x) ^ suc k in
+    let one : W * abs Z ≡ 𝟙 =
+      ap (λ z. z * abs Z) (sym (power-abs (val x) (suc k)))
+      ∙ sym (Order.abs-mul ℚ_algebra (val x ^ suc k) Z)
+      ∙ ap abs is
+      ∙ Order.abs_of_nonneg ℚ_algebra 𝟙 (lin tt (reify atom) unfold follows in tt) in
+    let positive : 𝟘 ≤ W = subst (λ z. 𝟘 ≤ z) (power-abs (val x) (suc k)) (Order.abs_nonneg ℚ_algebra (val x ^ suc k)) in
+    let whole : abs q * W ≡ 𝟙 =
+      apart (both (subst (Dyadic 54) (sym at) (of_mark mark)) (raised (of_good x X) (suc k))) unit
+        (omega only few) omega (lin tt (reify atom) unfold follows in tt)
+        (lin (near.0 ✕ positive & near.1 ✕ positive & one) (reify atom) unfold follows in tt) in
+    lin (multiple (abs Z) whole & multiple (abs q) one) (reify atom) unfold follows in tt
+
+pub settled : (x : Float) (n : ℤ) (Z : ℚ) (r : Float)
+    → Good x
+    → magnitude n ≤ℕ 17
+    → IsRaised (val x) n Z
+    → AlmostRounds binary64 (rat Z) r
+    → Rounds binary64 (rat Z) r
+unfolding AlmostRounds Rounds Within
+settled x n Z r X few is almost none = almost λ way. elim way [
+  | inl rounds ↦ rounds none
+  | inr (q, mark, at, close, round) ↦
+      let near : abs (q - Z) ≤ bit 1000 * abs Z =
+        rat_reflects _ _
+          (subst₂ R.◌≤◌ (ap R.abs (sym (rat-sub q Z)) ∙ sym (rat-abs ℝ_algebra (q - Z)))
+            (ap (λ z. R.◌*◌ (rat (bit 1000)) z) (sym (rat-abs ℝ_algebra Z)) ∙ sym (rat-mul (bit 1000) (abs Z))) close) in
+      let size = same_size x n Z q mark X few is at (near_sizes q Z near) in
+      let same = same_sign q Z near size in
+      let even : R.◌≤◌ {R = ℝ} (rat Z) (rat Z) = rat_mono _ _ (lin tt (reify atom) unfold follows in tt) in
+      none (Z, Z, even, even, subst (λ z. round_rat binary64 z ≡ r) same round, subst (λ z. round_rat binary64 z ≡ r) same round)
+]

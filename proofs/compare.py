@@ -12,7 +12,8 @@ a rule below accepts it. The comparison is of tokens: comments, layout, `pub`, t
 Accepted differences, each one with the same bits as its result:
 
  1. `Real` (`MaybeNan<f64>`) is `f64`, and `Real::new`, `MaybeNan::new` and
-    `f64::from_bits(r.to_bits())` give their argument.
+    `f64::from_bits(r.to_bits())` give their argument. `return f64::from_bits((E).to_bits());`
+    is `return E;`.
  2. A constant is its value: the names and the expressions of constants may differ.
  3. `(A..=B).contains(&x)` is `(A <= x && x <= B)`.
  4. `(C).then(|| E)` is `if C { Some(E) } else { None }`.
@@ -251,7 +252,7 @@ class Value:
         file = home(self.unit, self.file, name)
         ts = one(self.unit, file, "const", name).ts
         eq = find(ts, (P["="],), 0)
-        kind = {"f64": "f", "Real": "f", "u64": "i", "i32": "i"}.get(show(ts[3:eq]))
+        kind = {"f64": "f", "Real": "f", "u64": "i", "u32": "i", "i32": "i"}.get(show(ts[3:eq]))
         if ts[2] != P[":"] or not kind:
             raise Differs(f"the type of the constant {name} is not known: {show(ts[:eq])}")
         inner = Value(self.unit, file, (*self.seen, name))
@@ -480,6 +481,10 @@ def wrappers(ts, i):  # rule 1
         j = calls(ts, i + 4)
         if starts(ts, j, ".to_bits())"):
             return ts[i + 4 : j], j + 5
+    if starts(ts, i, "return f64::from_bits(("):
+        j = end(ts, i + 5)
+        if starts(ts, j, ".to_bits());"):
+            return [ts[i], *scan(ts[i + 6 : j - 1], wrappers)], j + 5
     if starts(ts, i, "Real::new((") and starts(ts, end(ts, i + 4), "as f64)"):  # rule 10
         j = end(ts, i + 4)
         if ts[j - 3 : j - 1] == toks("as u32"):

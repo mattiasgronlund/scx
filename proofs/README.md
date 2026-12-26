@@ -6,7 +6,8 @@
 **What is proved:** for all `f64` arguments, the Rattle function returns the double nearest to the true
 value, ties to even. It ends, and it has no panic and no overflow. `sin`, `cos`, `sin_cos`, `tan` and `powf`
 have one limit: if the true value is within a part in `2^1000` of a tie, the double on the other side of the tie is
-permitted too. Rattle proves no more for its own functions, which the rare paths call.
+permitted too. `powi` has the same limit where `|n|` is more than 17; for the other `n` the proof shows
+that no power is so near a tie. Rattle proves no more for its own functions, which the rare paths call.
 
 | Function | Folder | Proved in the Rust form |
 |---|---|---|
@@ -19,6 +20,7 @@ permitted too. Rattle proves no more for its own functions, which the rare paths
 | `atan`, `atan2`, `asin`, `acos` | `fmath_angle/` | the fast paths; the rare paths call Rattle's own proved `atan_nearest` and so on |
 | `sin`, `cos`, `sin_cos`, `tan` | `fmath_trig/` | the fast paths; the rare paths call Rattle's own `sin_almost_nearest` and so on |
 | `powf` | `fmath_power/` | the fast path, with those of `ln` and `exp`; the rare path calls Rattle's own `powf_almost_nearest` |
+| `powi` | `fmath_powi/` | the fast path; the rare path calls Rattle's own `powf_almost_nearest` |
 
 | Path | What |
 |---|---|
@@ -56,12 +58,12 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
   rules have no proof, so review a change to them with care.
 - **The rare path of `exp` in Rust:** `fast_exp_edge`, `round_near_sub`, `round_near_wide` and
   `exact_exp.rs`.
-- **The rare paths in Rust of `exp2`, `exp_m1`, `powf`, the logarithms, and the trigonometric and the
+- **The rare paths in Rust of `exp2`, `exp_m1`, `powf`, `powi`, the logarithms, and the trigonometric and the
   hyperbolic functions with their inverses.** `compare.py` prints their parts.
 - **Which NaN a function returns.** The promise is only that the result is a NaN. In Rust it is always the one
   quiet NaN. The NaN of Rattle's `powf_almost_nearest` can have another sign, so `print` changes it.
 - **`two_prod_err` without an FMA**, which wasm32 uses.
-- **The other functions of `fmath`:** `sind`, `cosd`, `sincosd`, `log` and `powi`.
+- **The other functions of `fmath`:** `sind`, `cosd`, `sincosd` and `log`.
 
 Tests cover these parts.
 

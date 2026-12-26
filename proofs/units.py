@@ -439,4 +439,35 @@ POWER = Unit(
     ),
 )
 
-UNITS = (EXP, ROOTS, LOG, ANGLE, TRIG, POWER)
+POWI = Unit(
+    name="powi",
+    rust={"whole_power": f"{FMATH}/whole_power.rs", "mod": f"{FMATH}/mod.rs", "eft": EFT},
+    rattle={"lib": "proofs/fmath_powi/src/lib.rt"},
+    functions={
+        ("lib", "fast_two_sum"): "eft",
+        ("lib", "two_prod_err"): "eft",
+        ("lib", "power"): "whole_power",
+        ("lib", "inverse"): "whole_power",
+        ("lib", "powi"): "whole_power",
+    },
+    imports={
+        "whole_power": {
+            "fast_two_sum": "crate::eft",
+            "two_prod_err": "crate::eft",
+            "powi_rare": "super::pow",
+        }
+    },
+    fixed={
+        ("eft", "fma"): FMA_TEXT,
+        ("mod", "powi"): "fn powi(x: f64, n: i32) -> f64 { whole_power::powi(x, n) }",
+        ("lib", "powi_rare"): "fn powi_rare(x: f64, n: i32) -> f64 { x.powf_almost_nearest(n as f64) }",
+    },
+    heads={"lib": "use core::num::MaybeNan; type Real = MaybeNan<f64>;"},
+    not_proved=(
+        "of `powi`, the Rust `powi_rare` in `pow.rs`, with `accurate.rs` (Rattle's copy calls its own"
+        " `powf_almost_nearest`, proved but for a value within a part in `2^1000` of a tie; the proof shows"
+        " that no power with `|n|` of at most 17 is so near one)",
+    ),
+)
+
+UNITS = (EXP, ROOTS, LOG, ANGLE, TRIG, POWER, POWI)
