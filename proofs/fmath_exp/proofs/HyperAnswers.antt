@@ -6,7 +6,7 @@ from Rattle.fmath_exp.crate.proofs.Hyper use
 use Rattle.fmath_exp.crate.proofs.Odd as Odd
 from Rattle.fmath_exp.crate.proofs.Odd use Passes, decides
 from Rattle.fmath_exp.crate.proofs.Powers use values
-from Rattle.fmath_exp.crate.proofs.Scaled use fl_power, power
+from Rattle.fmath_exp.specs.Scaled use fl_power, power
 from Rattle.fmath_exp.crate.proofs.Top use same_unless_nan
 from Rattle.fmath_exp.specs use IsExponent, IsFew, IsNear
 use Rattle.fmath_exp.specs.Model as model

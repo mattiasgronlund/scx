@@ -12,7 +12,8 @@ use Rattle.core.specs.Numbers.Elementary.Functions as Functions
 use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops
 from Rattle.fmath_log.crate.proofs.Reduce use Cut, Far-size, center_size, cut
 from Rattle.fmath_log.crate.proofs.Times use Factor, times_near
-from Rattle.fmath_log.crate.proofs.Wide use Sized, evaluated
+from Rattle.fmath_log.crate.proofs.Wide use evaluated
+from Rattle.fmath_log.specs.Estimate use IsLn, Sized
 use Rattle.fmath_log.specs.Model as M
 from Rattle.fmath_shared.specs.About use moved
 from Rattle.fmath_shared.specs.Is use sides
@@ -190,10 +191,27 @@ pub record Estimate (f : ℚ → ℝ) (make : ℕ → Float × Float) : Type 0 w
   pub at_one : make (Ops.to_bits M.one) ≡ (Ops.lit 0, Ops.lit 0)
   pub zero : f Q.𝟙 ≤± rat Q.𝟘
 
+at_one : M.fast_ln (Ops.to_bits M.one) ≡ (Ops.lit 0, Ops.lit 0)
+unfolding tests
+at_one = refl
+
 pub ln_near : (z : Float) → Good z → Q.◌<◌ Q.𝟘 (val z) → least_normal binary64 ≤ℚ val z
     → 1 // (2 ^ 53) ≤ℚ Q.abs (val z -ℚ Q.𝟙)
     → Sized (bit 66) (Functions.ln (val z)) (M.fast_ln (Ops.to_bits z))
 ln_near z G P normal away = near_cut _ _ _ _ _ (cut z G normal) P away
+
+pub is_ln : (bits : ℕ) → IsLn bits (M.fast_ln bits)
+is_ln bits z G P normal is = elim (one_or_away z G) [
+  | inl e ↦
+      let one = same_val binary64 z M.one G.1 closed.1.0.1 P (e ∙ sym closed.1.1) in
+      inl (e, ap M.fast_ln (is ∙ ap Ops.to_bits one) ∙ at_one)
+  | inr away ↦
+      inr (λ e.
+          let none : Q.abs (val z -ℚ Q.𝟙) ≤ℚ Q.𝟘 =
+            Ord.abs-≤ ℚ_algebra (val z -ℚ Q.𝟙) Q.𝟘 (Rat.lin e (reify atom) unfold follows in tt) (Rat.lin e (reify atom) unfold follows in tt) in
+          absurd (Rat.lin (away & none) (reify atom) unfold follows in tt),
+        subst (λ b. Sized (bit 66) (Functions.ln (val z)) (M.fast_ln b)) (sym is) (ln_near z G P normal away))
+]
 
 weaker : (v : ℝ) (y : Float × Float) → Sized (bit 66) v y → IsNormal (bit 65) v y
 weaker v y it =

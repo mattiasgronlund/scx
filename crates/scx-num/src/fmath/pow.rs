@@ -1,11 +1,12 @@
 // Written for solidcorex. Apache-2.0.
-//! `powi` and `powf`.
+//! `powi` and `powf`. The fast path of `powf` ([`fast_power`]) has a proof in Rattle
+//! (`proofs/fmath_power`).
 
 use super::accurate;
-use super::dd::{self, round_scaled_or};
-use super::exp::exp_core;
-use super::log::ln_dd;
-use crate::eft::{fast_two_sum, two_prod};
+use super::dd::{self, pow2, round_scaled_or};
+use super::exp::{exp_core, fast_exp};
+use super::log::{fast_ln, ln_dd};
+use crate::eft::{fast_two_sum, two_prod, two_prod_err};
 
 /// `2^-400` and `2^400`, the band `powi` keeps its running products in.
 const BELOW: f64 = 3.8725919148493183e-121;
@@ -48,7 +49,7 @@ pub(super) fn powi(x: f64, n: i32) -> f64 {
             return (v, ve);
         }
         let s = dd::exponent(v.0);
-        let p = dd::pow2(-s);
+        let p = pow2(-s);
         ((v.0 * p, v.1 * p), ve + i64::from(s))
     };
     loop {
@@ -94,8 +95,51 @@ fn integer_parity(y: f64) -> (bool, bool) {
     }
 }
 
-/// `x^y`, with C99's special values.
+const ONE: f64 = 1.0;
+/// `2^-60` and 700: between these, `|y ln x|` is in the range of [`fast_power`].
+const LEAST_POWER: f64 = f64::from_bits(0x3c30_0000_0000_0000);
+const MOST_POWER: f64 = 700.0;
+/// The margin of the rounding test is `1 + BASE + SLOPE |y ln x|`.
+const BASE: f64 = f64::from_bits(0x3f30_0000_0000_0000);
+const SLOPE: f64 = f64::from_bits(0x3f34_0000_0000_0000);
+
+/// `x^y` for a normal `x` above 0 where the rounding test passes, else `None`: `e^(y ln x)` from
+/// the estimates of `ln` and `exp`. The error of the logarithm grows with `|y ln x|`, and so does
+/// the margin of the test.
+#[inline]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "the comparisons stay as in the copy that is proved"
+)]
+pub(super) fn fast_power(x: f64, y: f64) -> Option<f64> {
+    if f64::MIN_POSITIVE <= x && x <= f64::MAX {
+        let (h, l) = fast_ln(x.to_bits());
+        let z = y * h;
+        let size = z.abs();
+        if LEAST_POWER <= size
+            && size <= MOST_POWER
+            && let Some((a, b, e)) = fast_exp(z, two_prod_err(y, h, z) + y * l)
+            && a + b * (ONE + (BASE + SLOPE * size)) == a
+        {
+            return Some(a * pow2(e));
+        }
+    }
+    None
+}
+
+/// `x^y`, with C99's special values: that of [`fast_power`], else [`powf_rare`].
+#[inline]
 pub(super) fn powf(x: f64, y: f64) -> f64 {
+    if let Some(v) = fast_power(x, y) {
+        return v;
+    }
+    powf_rare(x, y)
+}
+
+/// [`powf`] where [`fast_power`] gives nothing.
+#[cold]
+#[inline(never)]
+fn powf_rare(x: f64, y: f64) -> f64 {
     if y == 0.0 || x == 1.0 {
         return 1.0;
     }
@@ -172,3 +216,105 @@ const POW_NEAR_1: f64 = 0.001_953_125;
 const POW_ERR_NEAR: f64 = 1.283_861_870_533_466_3e-21;
 /// `2^-56`, the largest radius [`dd::round_scaled_or`] takes.
 const POW_ERR_MAX: f64 = 1.387_778_780_781_445_7e-17;
+
+#[cfg(test)]
+mod tests {
+    use super::super::fast_check::{count, log_uniform, ulps, uniform};
+    use super::super::ln;
+    use super::*;
+    use crate::hash::Rng;
+
+    /// Each result of [`fast_power`] against the multi-precision path, bit for bit. In its
+    /// range, the share of the calls that fall through must be near the margin of the test.
+    fn run(n: u64) {
+        let mut r = Rng::new(0x2195_9014);
+        let (mut inside, mut left, mut expected) = ([0u64; 3], [0u64; 3], [0.0; 3]);
+        for i in 0..n {
+            let any = log_uniform(&mut r, -1022.0, 1023.0).abs();
+            let (x, y) = match i % 6 {
+                0 => (uniform(&mut r, 0.0, 10.0), uniform(&mut r, -10.0, 10.0)),
+                // every normal base, and a power of each size
+                1 => (any, log_uniform(&mut r, -62.0, 9.5) / ln(any)),
+                // near 1, where the exponent is large
+                2 => {
+                    let x = ulps(1.0, (r.next_u64() >> (12 + r.next_u64() % 52)) as i64 + 1);
+                    (x, log_uniform(&mut r, -3.0, 9.5) / ln(x))
+                }
+                // powers that are exact or halfway between two floats
+                3 => (
+                    (r.next_u64() % 4096) as f64 + 1.0,
+                    (r.next_u64() % 40) as f64 * 0.25,
+                ),
+                // near the ends of the range
+                4 => (
+                    any,
+                    ulps(MOST_POWER, (r.next_u64() % 64) as i64 - 32) / ln(any),
+                ),
+                _ => (
+                    any,
+                    ulps(LEAST_POWER, (r.next_u64() % 64) as i64 - 32) / ln(any),
+                ),
+            };
+            let size = (y * ln(x)).abs();
+            let group = (i % 6) as usize;
+            if group < 3 && (LEAST_POWER..=MOST_POWER).contains(&size) {
+                inside[group] += 1;
+                left[group] += u64::from(fast_power(x, y).is_none());
+                expected[group] += BASE + SLOPE * size;
+            }
+            if let Some(v) = fast_power(x, y) {
+                assert_eq!(
+                    v.to_bits(),
+                    accurate::pow(x, y).to_bits(),
+                    "powf({x:e}, {y:e})"
+                );
+            }
+        }
+        println!("powf: {left:?} of {inside:?} calls fell through, {expected:.0?} expected");
+        for (left, expected) in left.into_iter().zip(expected) {
+            assert!((left as f64) < 1.5 * expected + 10.0);
+        }
+    }
+
+    /// The arguments that the fast path must leave: it reads neither a sign nor a clause of
+    /// C99.
+    #[test]
+    fn the_fast_path_leaves_the_special_arguments() {
+        let all = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            -2.0,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE.next_down(),
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        for a in all {
+            for b in [0.5, 2.0, 3.0, 1e300, -1e300].into_iter().chain(all) {
+                assert_eq!(fast_power(a, b), None, "powf({a:e}, {b:e})");
+            }
+        }
+        for y in [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            for x in [f64::MIN_POSITIVE, 0.5, 2.0, f64::MAX] {
+                assert_eq!(fast_power(x, y), None, "powf({x:e}, {y:e})");
+            }
+        }
+        assert_eq!(powf(2.0, 0.5), std::f64::consts::SQRT_2);
+        assert_eq!(powf(-2.0, 3.0), -8.0);
+    }
+
+    // CORE-MATH's hard cases of `pow` are in `tests/fmath_worst.rs`.
+    #[test]
+    fn the_fast_path_changes_no_bit() {
+        run(count(12_000));
+    }
+
+    #[test]
+    #[ignore = "long; for release builds"]
+    fn the_fast_path_changes_no_bit_long() {
+        run(count(100_000_000));
+    }
+}

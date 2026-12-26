@@ -5,7 +5,7 @@ from Rattle.fmath_exp.crate.proofs.Joins use Parts, joins, place
 use Rattle.fmath_exp.crate.proofs.Halves as Halves
 from Rattle.fmath_exp.crate.proofs.Powers use exactly, halved, mirrored, nearly, powers, reciprocal, values
 from Rattle.fmath_exp.crate.proofs.Reals use below_one, cosine_near, less_near, one, other_in, reciprocal_near, sine_near, tangent_parts
-from Rattle.fmath_exp.crate.proofs.Scaled use pow2_is, power, power-pos
+from Rattle.fmath_exp.specs.Scaled use pow2_is, power, power-pos
 from Rattle.fmath_exp.specs use IsNear
 use Rattle.fmath_exp.specs.Model as model
 use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops

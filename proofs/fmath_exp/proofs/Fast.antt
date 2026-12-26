@@ -3,7 +3,7 @@ use Prim.Native.Nat as N
 from Prim.Native.Nat use suc, zero, ℕ, ◌^◌, ◌/◌, ◌%◌
 use Rattle.fmath_exp.specs.Model as model
 from Rattle.fmath_exp.specs use IsLittle, IsNear, real
-from Rattle.fmath_exp.crate.proofs.Scaled use power
+from Rattle.fmath_exp.specs.Scaled use power
 from reals.Analysis.Exp use exp
 from reals.Dedekind use ℝ
 from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field

@@ -24,8 +24,8 @@
 //! `exp`, `cbrt` and `hypot` end in an exact search (`exact_exp`, `exact_root`) that decides
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
 //! `log2`, `log10`, `ln_1p`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`,
-//! `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh` and `atanh`, whose rare paths
-//! in Rust have no proof there.
+//! `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh`, `atanh` and `powf`, whose rare
+//! paths in Rust have no proof there.
 //! `docs/research/70-fmath-correct-rounding.md` holds the design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
@@ -102,7 +102,8 @@
 //!
 //! Some functions have new fast paths since. MEASURED 2026-12-25 and 2026-12-26 on a Ryzen 9
 //! 3900X, one core pinned, 4,096 random inputs in `[-10, 10]` (logarithms: `[0, 20]`; `asin`,
-//! `acos` and `atanh`: `[-1, 1]`; `acosh`: `[1, 20]`), best of 200 passes, in ns before and after, for calls that each wait
+//! `acos` and `atanh`: `[-1, 1]`; `acosh`: `[1, 20]`; `powf`:
+//! `x` in `[0, 10]`, `y` in `[-10, 10]`), best of 200 passes, in ns before and after, for calls that each wait
 //! for the one before and for independent calls. The targets are the default x86-64 one and
 //! `wasm32-wasip1` under wasmtime 49:
 //!
@@ -132,12 +133,16 @@
 //! | `asinh` | 77.1 to 28.7 | 63.9 to 20.2 | 90.7 to 33.9 | 76.0 to 21.2 |
 //! | `acosh` | 61.5 to 25.9 | 49.7 to 18.1 | 74.8 to 34.5 | 60.3 to 22.4 |
 //! | `atanh` | 61.5 to 27.0 | 50.0 to 17.7 | 78.0 to 32.1 | 68.5 to 22.3 |
+//! | `powf` | 75.5 to 36.0 | 61.7 to 27.6 | 84.6 to 39.9 | 77.6 to 32.2 |
 //!
 //! Above 40 (`tanh`: above 20), `sinh` to `exp_m1` take their old paths. That costs the same as before on x86-64. On
 //! wasm32, `sinh` is slower there (34.9 to 46.7 waiting, 24.2 to 34.9 independent), and so is
 //! `exp_m1` (36.3 to 45.0, 24.1 to 34.5). The cause is not known. Below `2^-7`, `ln_1p` and
 //! `atanh` take their old paths, and the test for that costs up to 0.8 ns and 2.5 ns. `asinh`
-//! above `2^400` costs up to 1.7 ns more.
+//! above `2^400` costs up to 1.7 ns more. `powf` is slower where its fast path gives nothing: by 8 to
+//! 10 ns for `x = 1` and for `y = 0` (1.4 to 10.2 and 1.7 to 10.6 on x86-64), and by 10 to 14 ns for an
+//! overflow or an underflow to 0 (22.3 to 32.7). For a subnormal result it is up to 18% slower. For `x < 0` it
+//! is the same on x86-64 and up to 11% slower on wasm32.
 //!
 //! The default x86-64 target has no fused multiply-add instruction, so every
 //! [`crate::eft::two_prod`] is a call to a library `fma`: on `x86_64-unknown-linux-gnu`,

@@ -3,22 +3,20 @@
 from Prim.Native.Nat use ℕ, ◌^◌
 use Prim.Native.Nat as N
 from Rattle.fmath_exp.crate.proofs.Half use half_above, half_below
-from Rattle.fmath_exp.crate.proofs.Scaled use fl_power, power, power-pos, pow2_is
+from Rattle.fmath_exp.specs.Scaled use arrives, power, product
 use Rattle.fmath_exp.specs.Model as model
 from RattleFloats.Ieee use Float, binary64
 from RattleFloats.Proofs.Compare use le_iff, lt_iff
 from RattleFloats.Proofs.ErrorFree use Good, Good-neg, Held-val
 from RattleFloats.Proofs.Exact use Multiple
-from RattleFloats.Proofs.FloatOps use mul_val
 from RattleFloats.Proofs.Held use Multiple_above, half
-from RattleFloats.Proofs.Real use rat-mul, rat-sub, rat-add, rat_mono
+from RattleFloats.Proofs.Real use rat-mul, rat-sub, rat-add
 from RattleFloats.Proofs.Results use round_rat_of_fl
 from RattleFloats.Proofs.RoundRat use round_rat-val
-from RattleFloats.Proofs.Rounding use //_mono
 from RattleFloats.Rounds use Rounds, round_rat
 from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌, ◌✕◌
 use RattleFloats.Solve.Real as S
-from RattleFloats.Support.Numbers use T, pow_mono
+from RattleFloats.Support.Numbers use T
 from RattleFloats.Tracking use tests
 from RattleFloats.Value use fl, largest, step, val
 from RattleIntegers.Integer use ℤ, pos, ◌+ℤ◌
@@ -27,10 +25,8 @@ from reals.Dedekind.Real use ℝ_field
 use reals.Field.CompleteField as R
 from reals.Field.CompleteField use rat
 from reals.Rational.Rat use abs, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌≤◌
-use reals.Rational.RatLaws as QL
 from reals.Rational.RatLaws use ℚ_algebra, ≤_antisymm, ≤_dec
 use reals.Solver.Order as Ord
-from RattleSep.Proofs.Ieee.Fits use mul-fits
 from Rattle.core.specs.Numbers.Elementary.Models.Ops use ◌*◌ as ◌*ᶠ◌, neg as minus
 use RattleIeee.Compare as C
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -118,44 +114,11 @@ mod _ (h : Float) (H : Good h) (least : 1 // 2 < val h) where
         (same ∙ sym (Held-val h H))
       ∙ round_rat-val binary64 h H.1 positive
 
-  mod _ (l : Float) (L : Good l) (most : val h < nat 2) (e : ℤ) (n : ℕ) (is : e +ℤ pos 1200 ≡ pos n)
+  mod _ (l : Float) (L : Good l) (most : val h < nat 2) (e : ℤ) (n : ℕ) (is_e : e +ℤ pos 1200 ≡ pos n)
       (lo : N.◌≤◌ 180 n) (hi : N.◌≤◌ n 2222) where
-    product : Good (h *ᶠ model.pow2 e) × (val (h *ᶠ model.pow2 e) ≡ val h * power n)
-    product =
-        let P = power-pos n in
-        let (G, v) = pow2_is e n is omega omega in
-        let same = ap (λ z. val h * z) v in
-        let top : power n ≤ power 2222 = //_mono _ _ (2 ^ 1200) (pow_mono hi) in
-        let upper : val h * power n ≤ largest binary64 =
-          lin (most ✕ P & top & closed.7) (reify atom) unfold follows in tt in
-        let lower : 𝟘 ≤ val h * power n = lin (least ✕ P & P) (reify atom) unfold follows in tt in
-        let (F, w) =
-          mul_val binary64 h (model.pow2 e) H.0 G.0
-            (lin (same & lower & upper) (reify atom) unfold follows in tt,
-              lin (same & upper) (reify atom) unfold follows in tt) in
-        ((F, mul-fits binary64 h (model.pow2 e)),
-          w ∙ ap (fl binary64) same
-          ∙ fl_power n lo (val h) (lin least (reify atom) unfold follows in tt)
-          ∙ ap (λ z. z * power n) (Held-val h H))
-
-    -- What rounds to h before the product rounds to the product after it.
-    arrives : (q : ℚ) → 1 // 4 ≤ q → fl binary64 q ≡ val h
-        → round_rat binary64 (q * power n) ≡ h *ᶠ model.pow2 e
-    arrives q large same =
-        let P = power-pos n in
-        let (G, v) = product in
-        let positive : 𝟘 < val (h *ᶠ model.pow2 e) =
-          lin (v & least ✕ P & P) (reify atom) unfold follows in tt in
-        let some : 𝟘 < q * power n = lin (large ✕ P & P) (reify atom) unfold follows in tt in
-        round_rat_of_fl binary64 (q * power n) (val (h *ᶠ model.pow2 e))
-          (λ z. lin (z & some ✕ positive) (reify atom) unfold follows in tt)
-          (fl_power n lo q large ∙ ap (λ z. z * power n) same ∙ sym v
-            ∙ sym (Held-val _ G))
-        ∙ round_rat-val binary64 _ G.1 positive
-
     pub result_good : (z : Float) → model.round_near h l e ≡ some z → Good z
     result_good z done =
-        let is : h *ᶠ model.pow2 e ≡ z = grind_qf in subst Good is product.0
+        let is : h *ᶠ model.pow2 e ≡ z = grind_qf in subst Good is (product h H least most e n is_e lo hi).0
 
     pub rounds : (y : ℝ)
         → (R.◌-◌ (R.◌*◌ (rat (val h + val l)) (rat (power n))) y
@@ -177,12 +140,12 @@ mod _ (h : Float) (H : Good h) (least : 1 // 2 < val h) where
         go ((sum - ε) * power n, (sum + ε) * power n,
           S.lin (near & S.of_≡ (rat-mul (sum - ε) (power n)) & S.multiple (rat (power n)) (S.of_≡ (rat-sub sum ε))) (reify atom) unfold follows in tt,
           S.lin (near & S.of_≡ (rat-mul (sum + ε) (power n)) & S.multiple (rat (power n)) (S.of_≡ (rat-add sum ε))) (reify atom) unfold follows in tt,
-          arrives (sum - ε) (lin (low & least) (reify atom) unfold follows in tt)
+          arrives h H least most e n is_e lo hi (sum - ε) (lin (low & least) (reify atom) unfold follows in tt)
             (snaps (sum - ε)
               (λ g. lin (up.0 g) (reify atom) unfold follows in tt, λ g. lin (up.1 g) (reify atom) unfold follows in tt)
               (λ g. lin (down.0 g) (reify atom) unfold follows in tt, λ g. lin (down.1 g) (reify atom) unfold follows in tt))
           ∙ value,
-          arrives (sum + ε) (lin (low & least) (reify atom) unfold follows in tt)
+          arrives h H least most e n is_e lo hi (sum + ε) (lin (low & least) (reify atom) unfold follows in tt)
             (snaps (sum + ε)
               (λ g. lin (up.0 g) (reify atom) unfold follows in tt, λ g. lin (up.1 g) (reify atom) unfold follows in tt)
               (λ g. lin (down.0 g) (reify atom) unfold follows in tt, λ g. lin (down.1 g) (reify atom) unfold follows in tt))

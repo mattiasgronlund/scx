@@ -10,6 +10,7 @@ use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops
 from Rattle.fmath_log.crate.proofs.Cube use cube_near, upper
 from Rattle.fmath_log.crate.proofs.Reduce use Cut, Far-size, center_size
 use Rattle.fmath_log.specs.Model as M
+from Rattle.fmath_log.specs.Estimate use Sized
 from Rattle.fmath_shared.specs.Is use sides
 from Rattle.fmath_shared.specs.Lifted use lifted, lifted_size
 from Rattle.fmath_shared.specs.LogTaylor use bend, log_taylor, widest
@@ -56,11 +57,6 @@ sized_by q n p = Ord.abs-≤ ℚ_algebra q n p.0 p.1
 
 own_size : (q : ℚ) → (q ≤ℚ Q.abs q) × (Q.neg q ≤ℚ Q.abs q)
 own_size q = sides q _ (Ord.≤_refl ℚ_algebra _)
-
--- A pair near v whose high part is neither tiny nor huge.
-pub record Sized (e : ℚ) (v : ℝ) (y : Float × Float) : Type 0 where
-  pub normal : IsNormal e v y
-  pub size : (1 // (2 ^ 60) ≤ℚ Q.abs (val y.0)) × (Q.abs (val y.0) ≤ℚ nat 1000)
 
 -- a ^ 2 / 2 has at most 53 bits.
 record Half (a : Float) : Type 0 where

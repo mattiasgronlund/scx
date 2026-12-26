@@ -1,6 +1,7 @@
 -- What `exp` promises, and what its parts compute.
 pub mod Model
 pub mod Tables
+pub mod Scaled
 pub use Rattle.fmath_exp.specs.Model as model
 pub use Rattle.core.specs.Numbers.Elementary as elementary
 use Prim.Native.Nat as N

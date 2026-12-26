@@ -1,6 +1,12 @@
 //! Prints `exp`, `exp2`, `cbrt`, `ln`, `log2`, `log10`, `ln_1p`, `atan`, `asin`, `acos`, `sin`, `cos`, `tan`,
 //! `sin_cos`, `sinh`, `cosh`, `tanh`, `exp_m1`, `sinh_cosh`, `asinh`, `acosh` and `atanh` of 200,000
-//! arguments as bits, and `hypot` and `atan2` of each one and the argument before it, to compare with the Rust code.
+//! arguments as bits, and `hypot`, `atan2` and `powf` of each one and the argument before it, to compare with the
+//! Rust code. The last column is `powf` of a base from 1/2 to 2.
+
+/// The bits, with the one NaN of the Rust code: the NaN of Rattle's own `powf` has another sign.
+fn one_nan(v: f64) -> u64 {
+    if v.is_nan() { f64::NAN.to_bits() } else { v.to_bits() }
+}
 
 #[unconfined]
 fn main() {
@@ -18,10 +24,11 @@ fn main() {
             (s & 0x800f_ffff_ffff_ffff) | ((963 + ((s >> 52) & 2047) % 70) << 52)
         };
         let (x, y) = (f64::from_bits(bits), f64::from_bits(last));
+        let base = f64::from_bits((bits & 0x001f_ffff_ffff_ffff) | 0x3fe0_0000_0000_0000);
         let (s2, c2) = fmath_trig::sin_cos(x);
         let (sh, ch) = fmath_exp::sinh_cosh(x);
         println!(
-            "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}",
+            "{:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} {:016x}",
             bits,
             fmath_exp::exp(x).to_bits(),
             fmath_exp::exp2(x).to_bits(),
@@ -48,7 +55,9 @@ fn main() {
             fmath_log::acosh(x).to_bits(),
             fmath_log::atanh(x).to_bits(),
             fmath_root::hypot(x, y).to_bits(),
-            fmath_angle::atan2(x, y).to_bits()
+            fmath_angle::atan2(x, y).to_bits(),
+            one_nan(fmath_power::powf(x, y)),
+            one_nan(fmath_power::powf(base, y))
         );
         last = bits;
         n += 1;

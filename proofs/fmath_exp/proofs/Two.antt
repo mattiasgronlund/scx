@@ -6,7 +6,7 @@ from Rattle.fmath_exp.specs use IsLittle, IsNear, real
 from Rattle.fmath_exp.crate.proofs.Decided use result_good, rounds
 from Rattle.fmath_exp.crate.proofs.Joined use lifted, lifted_size
 from Rattle.fmath_exp.crate.proofs.Reduced use Is, off, sides
-from Rattle.fmath_exp.crate.proofs.Scaled use power, power-pos
+from Rattle.fmath_exp.specs.Scaled use power, power-pos
 from Rattle.fmath_exp.crate.proofs.Top use same_unless_nan
 from Rattle.core.specs.Lemmas.Numbers.Elementary.LogConstants use ln_2_near
 from Rattle.core.specs.Lemmas.Numbers.Elementary.Moves use exp_moves

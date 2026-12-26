@@ -102,7 +102,7 @@ a polynomial of degree 4, and a direct test of `lo` against half a gap less `2^-
   take the same time, on x86-64 and on wasm. `exp` returns infinity at once
   above 709.7827.., the last `x` with a finite result. Fushimi leaves `(709.7827.., 710)` to its
   slow phase. NaN results are the one quiet NaN.
-- **What stays.** `exp_core` serves the rare paths of the hyperbolic functions and of `exp_m1`, and
+- **What stays.** `exp_core` serves the rare paths of the hyperbolic functions, of `exp_m1` and of
   `powf`.
 
 **12-25: `exp2` uses the same path.** `by_ln2` gives `x ln(2)` in two parts, within `2^-90`, and
@@ -338,6 +338,21 @@ an exact search on integers (`exact_root.rs`).
 
   Checked against `mp::pow` on 4,000 inputs with `x` within `2^-20` of 1 and `|y|` up to
   `2^56`: 0 mismatches (a scratch test, not committed).
+- **12-26: `powf` has a fast path of its own**, `fast_power`. A copy in Rattle is proved, with `powf`
+  (`proofs/fmath_power`). The text above now holds for `powf_rare`, which takes over where the test fails.
+  - **The estimate.** `fast_ln` gives `ln x = h + l`, within `2^-66` relative. `z` is the double `y h`, and
+    the low part is its error and `y l`. So the exponent has an error of at most `|z| (2^-66 + 2^-90)`.
+    `fast_exp` takes both parts, and its bound is `3 2^-70`.
+  - **The test grows with `|z|`.** The error of the result is `3 2^-69 + 129 2^-73 |z|` relative. The factor
+    of the low part is `1 + 2^-12 + 1.25 2^-12 |z|`. With a constant factor, the limit for `|z| = 700` would
+    send 1 call in 6 to the rare path for each `z`.
+  - **The limits.** `x` is a normal number above 0, and `|z|` is from `2^-60` to 700. There the result is a
+    normal number, so the product with `2^e` is exact. For `x = 1`, `z` is 0, which is outside.
+  - **Calls that fall through.** About `2^-12 + 1.25 2^-12 |z|` of them: 1 in 390 for `x` in `[0, 10]` and `y`
+    in `[-10, 10]` (seen), and 1 in 6 for `|z|` near 700 (by the formula).
+  - **What the proof promises.** The rare path of the copy is Rattle's own `powf_almost_nearest`. As for
+    `sin`, it permits the second-nearest double if the value is within a part in `2^1000` of a tie. A result
+    of the fast path is always the nearest double.
 - **The accurate ladder for `pow`.** It starts at 192 bits (`big::ziv_on(&[3, 8], C + 12, ...)`).
   At 128 bits the ball of `C + 12` is `2^-69`, wider than the fast radius, so it could never
   decide a case the fast test had failed, and every fallback paid for both levels. Starting at

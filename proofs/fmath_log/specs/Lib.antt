@@ -1,5 +1,7 @@
 -- What `ln` promises, and what its parts compute.
+pub mod Estimate
 pub mod Model
 pub mod Tables
 pub use Rattle.fmath_log.specs.Model as model
+pub from Rattle.fmath_log.specs.Estimate use IsLn
 pub use Rattle.core.specs.Numbers.Elementary as elementary

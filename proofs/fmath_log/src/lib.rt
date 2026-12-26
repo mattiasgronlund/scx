@@ -61,8 +61,9 @@ fn row(number: u64, high: u64, low: u64) -> (Real, Real, Real)
 /// `ln(x)` as `(h, l)` from the bits of a normal `x` above 0, within `2^-65` of it relative.
 #[total]
 #[inline]
-fn fast_ln(bits: u64) -> (Real, Real)
+pub fn fast_ln(bits: u64) -> (Real, Real)
     ensures { result ≡ specs.model.fast_ln bits }
+    ensures near { specs.IsLn bits result }
 {
     let shifted = bits.wrapping_add(TO_FIRST);
     let k = Real::new(((shifted >> 52) as u32) as f64) - BIAS;

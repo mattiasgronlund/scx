@@ -1,7 +1,7 @@
 -- The products with powers of two in the hyperbolic functions.
 use Prim.Native.Nat as N
 from Prim.Native.Nat use ℕ, ◌^◌
-from Rattle.fmath_exp.crate.proofs.Scaled use fl_power, power, power-pos, pow2_is
+from Rattle.fmath_exp.specs.Scaled use fl_power, power, power-pos, pow2_is
 use Rattle.fmath_exp.specs.Model as model
 from Rattle.core.specs.Numbers.Elementary.Models.Ops use ◌*◌ as ◌*ᶠ◌
 from Rattle.fmath_shared.specs.About use times, within_size

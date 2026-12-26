@@ -2,7 +2,6 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 mod Basics
 mod Half
-mod Scaled
 mod Decided
 mod Rows
 mod Root

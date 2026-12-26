@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ, ◌^◌
 use Rattle.fmath_exp.specs.Model as model
 from Rattle.fmath_exp.specs use IsExponent, IsLittle, IsNear, real
 from Rattle.fmath_exp.crate.proofs.Decided use plain, result_good, rounds, snaps
-from Rattle.fmath_exp.crate.proofs.Scaled use power-pos
+from Rattle.fmath_exp.specs.Scaled use power-pos
 from Rattle.core.specs.Numbers.Elementary use Nearest64
 use Rattle.core.specs.Numbers.Elementary as elementary
 from Rattle.core.specs.Numbers.Elementary.Models.Ops use lit

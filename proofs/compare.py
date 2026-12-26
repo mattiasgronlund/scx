@@ -176,6 +176,14 @@ class Item:
         self.kind, self.name, self.ts, self.span = kind, name, ts, span
 
 
+CONTRACT = (word("requires"), word("ensures"))
+
+
+def of_contract(ts, i):
+    """Whether the brace at `i` opens a clause of a contract: `ensures {` or, with a name, `ensures near {`."""
+    return ts[i] == P["{"] and (ts[i - 1] in CONTRACT or ts[i - 1][0] == "id" and ts[i - 2] == word("ensures"))
+
+
 @functools.lru_cache(maxsize=64)
 def items(text, rattle):
     """The items of a file, without attributes and `pub`. A test module is left out."""
@@ -198,7 +206,7 @@ def items(text, rattle):
             kind, name = "fn", ts[i + 2][1]
         i = find(ts, (P[";"], P["{"]), i)
         if kind == "fn" and rattle:
-            while ts[i - 1] in (word("requires"), word("ensures")):
+            while of_contract(ts, i):
                 i = find(ts, (P["{"],), end(ts, i))
         braces = ts[i] == P["{"]
         i = end(ts, i) if braces else i + 1
@@ -360,7 +368,7 @@ class Function:
                     raise Differs(f"a parameter of `{item.name}` is not known: {show(part)}")
                 self.params.append((part[0], part[2:]))
         k = find(ts, (P["{"],), j)
-        while rattle and ts[k - 1][1] in ("requires", "ensures"):
+        while rattle and of_contract(ts, k):
             k = find(ts, (P["{"],), end(ts, k))
         head = ts[j:k]
         for clause in ("requires", "ensures"):
@@ -707,8 +715,8 @@ def changes(unit, used):
         skip = set()
         i = lo
         while i < hi:  # Contracts, and the branch without an FMA, are not compared.
-            if file in unit.rattle and ts[i] in (word("requires"), word("ensures")) and ts[i + 1] == P["{"]:
-                j = end(list(ts), i + 1)
+            if file in unit.rattle and ts[i] in CONTRACT and (start := next((k for k in (i + 1, i + 2) if of_contract(ts, k)), 0)):
+                j = end(list(ts), start)
                 skip |= set(range(i, j))
                 i = j
             elif name == "two_prod_err" and starts(list(ts[i:i + 5]), 0, "#[cfg(not"):

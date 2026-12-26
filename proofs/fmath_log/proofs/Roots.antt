@@ -5,7 +5,7 @@ use Rattle.core.specs.Numbers.Elementary.Models.Ops as Ops
 from Rattle.core.specs.Numbers.Elementary.Models.Ops use ◌*◌ as ◌*ᶠ◌, ◌+◌ as ◌+ᶠ◌, ◌-◌ as ◌-ᶠ◌, ◌/◌ as ◌/ᶠ◌
 from Rattle.fmath_log.crate.proofs.Near use between, finish, not_small
 from Rattle.fmath_log.crate.proofs.Top use ln_near
-from Rattle.fmath_log.crate.proofs.Wide use Sized
+from Rattle.fmath_log.specs.Estimate use Sized
 use Rattle.fmath_log.specs.Model as M
 from Rattle.fmath_shared.specs.About use About, times, within_size
 from Rattle.fmath_shared.specs.Computed use Computed, added_far, computed, fits_far, multiplied_far, taken_far, u, v

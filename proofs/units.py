@@ -412,4 +412,31 @@ TRIG = Unit(
     ),
 )
 
-UNITS = (EXP, ROOTS, LOG, ANGLE, TRIG)
+POWER = Unit(
+    name="power",
+    rust={"pow": f"{FMATH}/pow.rs", "mod": f"{FMATH}/mod.rs"},
+    rattle={"lib": "proofs/fmath_power/src/lib.rt"},
+    functions={("lib", "fast_power"): "pow", ("lib", "powf"): "pow"},
+    imports={
+        "pow": {
+            "two_prod_err": "crate::eft",
+            "pow2": "super::dd",
+            "fast_exp": "super::exp",
+            "fast_ln": "super::log",
+        },
+    },
+    fixed={
+        ("mod", "powf"): "fn powf(x: f64, y: f64) -> f64 { pow::powf(x, y) }",
+        ("lib", "powf_rare"): "fn powf_rare(x: f64, y: f64) -> f64 { x.powf_almost_nearest(y) }",
+    },
+    heads={
+        "lib": "use core::num::MaybeNan; use fmath_exp::{fast_exp, pow2, two_prod_err};"
+        " use fmath_log::fast_ln; type Real = MaybeNan<f64>;",
+    },
+    not_proved=(
+        "of `powf`, the Rust `powf_rare` in `pow.rs`, with `ln_dd`, `exp_core` and `accurate.rs` (Rattle's"
+        " copy calls its own `powf_almost_nearest`, proved but for a value within a part in `2^1000` of a tie)",
+    ),
+)
+
+UNITS = (EXP, ROOTS, LOG, ANGLE, TRIG, POWER)

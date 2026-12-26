@@ -66,8 +66,8 @@ pub record Margin (e : ℚ) (factor : Float) : Type 0 where
   pub more : ℚ
   pub good : Good factor
   pub is : val factor ≡ Q.𝟙 +ℚ more
-  pub size : (1 // (2 ^ 40) ≤ℚ more) × (more ≤ℚ 1 // 100)
-  pub part : (Q.𝟘 ≤ℚ e) × (e ≤ℚ 1 // (2 ^ 60))
+  pub size : (1 // (2 ^ 40) ≤ℚ more) × (more ≤ℚ 1 // 4)
+  pub part : (Q.𝟘 ≤ℚ e) × (e ≤ℚ 1 // (2 ^ 56))
   pub enough : e +ℚ 1 // (2 ^ 80) ≤ℚ (1 // (2 ^ 54) -ℚ e) *ℚ (more -ℚ 1 // (2 ^ 52))
 
 closely : Margin (bit 65) clear_margin
@@ -81,21 +81,30 @@ closely = record {
   enough = tt;
 }
 
-pub clear_with : (e : ℚ) (factor : Float) (v : ℝ) (sum : D.Double)
+-- A pair that is ready for the test.
+pub record IsReady (sum : D.Double) : Type 0 where
+  pub good : Good sum.0 × Good sum.1
+  pub range : (1 // (2 ^ 100) ≤ℚ Q.abs (val sum.0)) × (Q.abs (val sum.0) ≤ℚ nat (2 ^ 1000))
+  pub low : val sum.1 ≤± 1 // (2 ^ 52) *ℚ Q.abs (val sum.0)
+
+-- Two numbers around all that the error allows. Both round to the high part.
+pub record Ends (e : ℚ) (sum : D.Double) : Type 0 where
+  pub lo : ℚ
+  pub hi : ℚ
+  pub below : lo ≤ℚ val sum.0 +ℚ val sum.1 -ℚ e *ℚ Q.abs (val sum.0)
+  pub above : val sum.0 +ℚ val sum.1 +ℚ e *ℚ Q.abs (val sum.0) ≤ℚ hi
+  pub down : round_rat binary64 lo ≡ sum.0
+  pub up : round_rat binary64 hi ≡ sum.0
+
+pub ends_with : (e : ℚ) (factor : Float) (sum : D.Double)
     → Margin e factor
-    → IsNormal e v sum
+    → IsReady sum
     → eq (Ops.◌+◌ sum.0 (Ops.◌*◌ sum.1 factor)) sum.0 ≡ true
-    → Rounds binary64 v sum.0
-unfolding Rounds
-clear_with e factor v sum margin it test go =
+    → Ends e sum
+ends_with e factor sum margin it test =
     let (lo, below, down) = under in
     let (hi, above, up) = over in
-    go (lo, hi,
-      lin (it.near.is & rat_mono _ _ below & of_≡ (rat-sub both error)) (reify atom)
-        unfold follows in tt,
-      lin (it.near.is & rat_mono _ _ above & of_≡ (rat-add both error)) (reify atom)
-        unfold follows in tt,
-      down, up)
+    record { lo = lo; hi = hi; below = below; above = above; down = down; up = up; }
   where
     more : ℚ
     more = margin.more
@@ -128,7 +137,7 @@ clear_with e factor v sum margin it test go =
     small =
         S.lin
           (it.low
-            & times {a = l} {b = 1 // (2 ^ 52) *ℚ Q.abs h} {c = more} {d = 1 // 100} it.low
+            & times {a = l} {b = 1 // (2 ^ 52) *ℚ Q.abs h} {c = more} {d = 1 // 4} it.low
                 (S.lin margin.size (reify atom) unfold follows in tt)
             & within_size h)
           (reify atom) unfold follows in tt
@@ -136,7 +145,7 @@ clear_with e factor v sum margin it test go =
     H : Q.𝟘 ≤ℚ Q.abs h
     H = S.lin it.range (reify atom) unfold follows in tt
 
-    part : error ≤ℚ 1 // (2 ^ 60) *ℚ Q.abs h
+    part : error ≤ℚ 1 // (2 ^ 56) *ℚ Q.abs h
     part = S.lin (margin.part.1 ✕ H) (reify atom) unfold follows in tt
 
     -- What the margin adds to a low part that is not small.
@@ -157,7 +166,7 @@ clear_with e factor v sum margin it test go =
         to_abs _ _
           (S.lin
             (scaled
-              & times {a = l} {b = Q.abs l} {c = more} {d = 1 // 100} (within_size l)
+              & times {a = l} {b = Q.abs l} {c = more} {d = 1 // 4} (within_size l)
                   (S.lin margin.size (reify atom) unfold follows in tt)
               & within_size l)
             (reify atom) unfold follows in tt)
@@ -214,6 +223,23 @@ clear_with e factor v sum margin it test go =
           | inr s ↦ absurd (S.lin (s & k & part & it.range) (reify atom) unfold follows in tt)
         ], tried)
     ]
+
+pub clear_with : (e : ℚ) (factor : Float) (v : ℝ) (sum : D.Double)
+    → Margin e factor
+    → IsNormal e v sum
+    → eq (Ops.◌+◌ sum.0 (Ops.◌*◌ sum.1 factor)) sum.0 ≡ true
+    → Rounds binary64 v sum.0
+unfolding Rounds
+clear_with e factor v sum margin it test go =
+    let ends = ends_with e factor sum margin (record { good = it.good; range = it.range; low = it.low; }) test in
+    let both = val sum.0 +ℚ val sum.1 in
+    let error = e *ℚ Q.abs (val sum.0) in
+    go (ends.lo, ends.hi,
+      lin (it.near.is & rat_mono _ _ ends.below & of_≡ (rat-sub both error)) (reify atom)
+        unfold follows in tt,
+      lin (it.near.is & rat_mono _ _ ends.above & of_≡ (rat-add both error)) (reify atom)
+        unfold follows in tt,
+      ends.down, ends.up)
 
 pub clear_plainly : (v : ℝ) (sum : D.Double)
     → IsNormal (bit 65) v sum

@@ -9,7 +9,7 @@ from Prim.Native.Nat use ℕ, ◌^◌
 from Rattle.fmath_exp.crate.proofs.Kernel use taylor
 from Rattle.fmath_exp.crate.proofs.Reduced use c1, c2, steps_of
 from Rattle.fmath_exp.crate.proofs.Root use coarse, fine
-from Rattle.fmath_exp.crate.proofs.Scaled use power, power-pos
+from Rattle.fmath_exp.specs.Scaled use power, power-pos
 from Rattle.core.specs.Lemmas.Numbers.Elementary.Horner use horner, horner_ℚ, rat-horner
 from Rattle.core.specs.Lemmas.Numbers.Elementary.LogConstants use ln_2_near
 from Rattle.core.specs.Lemmas.Numbers.Elementary.Moves use
