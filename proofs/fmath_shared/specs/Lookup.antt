@@ -22,7 +22,7 @@ masked_word n = bit_and-two-pow-sub-one 52 n
 -- From `Links.antt` of Rattle (commit 3237c149).
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
-found : {A : Type 0} (items : List A) (index : ℕ) (it otherwise : A)
+pub found : {A : Type 0} (items : List A) (index : ℕ) (it otherwise : A)
     → get_elem? items index ≡ some it
     → it ≡ at_or items index otherwise
 found [] _ _ _ never = cc only never

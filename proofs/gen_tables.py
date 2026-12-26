@@ -9,14 +9,14 @@ FMATH = ROOT / "crates/scx-num/src/fmath"
 
 
 def table(text, name):
-    """The entries of a table of pairs of `f64`, or of arrays of `u64`, as hexadecimal digits."""
+    """The entries of a table of `u64`, of arrays of them or of pairs of `f64`, as hexadecimal digits."""
     head, count, body = re.search(
-        r"const %s: \[(\(f64, f64\)|\[u64; \d+\]); (\d+)\] = \[(.*?)\n\];" % name, text, re.S
+        r"const %s: \[(\(f64, f64\)|\[u64; \d+\]|u64); (\d+)\] = \[(.*?)\n\];" % name, text, re.S
     ).groups()
-    width = 2 if head.startswith("(") else int(head[6:-1])
+    width = {"(": 2, "u": 0}[head[0]] if head[0] in "(u" else int(head[6:-1])
     bits = re.findall(r"0x([0-9a-f]{16})", body.replace("_", ""))
-    rows = [bits[i : i + width] for i in range(0, len(bits), width)]
-    assert len(rows) == int(count) and len(rows[-1]) == width, name
+    rows = [bits[i : i + width] for i in range(0, len(bits), width)] if width else bits
+    assert len(rows) == int(count) and (not width or len(rows[-1]) == width), name
     return rows
 
 
@@ -26,17 +26,20 @@ def write(source, crate, about, names):
     with open(ROOT / "proofs" / crate / "src/tables.rt", "w") as f:
         f.write(f"//! Generated from `fmath/{source}` by `gen_tables.py`: do not edit.\n//! {about}\n")
         for name, rows in tables.items():
-            f.write(f"\npub(crate) const {name}: &[[u64; {len(rows[0])}]; {len(rows)}] = &[\n")
+            words = isinstance(rows[0], str)
+            kind = "u64" if words else f"[u64; {len(rows[0])}]"
+            f.write(f"\npub(crate) const {name}: &[{kind}; {len(rows)}] = &[\n")
             for row in rows:
-                f.write(f"    [{', '.join('0x' + x for x in row)}],\n")
+                f.write(f"    0x{row},\n" if words else f"    [{', '.join('0x' + x for x in row)}],\n")
             f.write("];\n")
     with open(ROOT / "proofs" / crate / "specs/Tables.antt", "w") as f:
         f.write(f"-- Generated from `fmath/{source}` by `gen_tables.py`: do not edit.\n")
         f.write("from Prim.Native.Nat use ℕ\nfrom std.List use List, [], ◌∷◌\n")
         for name, rows in tables.items():
             low = name.lower()
-            f.write(f"\nabbrev pub {low} : List (List ℕ)\n{low} = [\n    ")
-            f.write(",\n    ".join(f"[ {', '.join('0x' + x for x in row)} ]" for row in rows))
+            words = isinstance(rows[0], str)
+            f.write(f"\nabbrev pub {low} : List {'ℕ' if words else '(List ℕ)'}\n{low} = [\n    ")
+            f.write(",\n    ".join("0x" + r if words else f"[ {', '.join('0x' + x for x in r)} ]" for r in rows))
             f.write("\n  ]\n")
 
 
@@ -61,6 +64,6 @@ write(
 write(
     "wave_table.rs",
     "fmath_trig",
-    "The bits of `sin(j pi/128)` for a full turn, each as a high and a low part.",
-    ("WAVE",),
+    "The bits of `sin(j pi/128)` for a full turn, each as a high and a low part, and of `sin(q pi/2)`.",
+    ("WAVE", "QUARTERS"),
 )

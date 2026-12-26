@@ -21,7 +21,7 @@ from reals.Rational.Dec use T
 from std.Bool use false, true
 from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
 
-masked : (n : ℕ) → N.bit_and n 255 ≡ n % 256
+pub masked : (n : ℕ) → N.bit_and n 255 ≡ n % 256
 masked n = bit_and-two-pow-sub-one 8 n
 
 pub reduced-returns : needs.reduced-returns-goal
@@ -35,16 +35,17 @@ reduced-returns it =
 
 pub wave-returns : needs.wave-returns-goal
 wave-returns it =
-    let x = it.args.x in
-    let more = it.args.more in
     let start = it.reduced-j.ensures.value in
-    let j : it.reduced-j.result.0 ≡ M.turn x = ap (λ r. r.0) start in
-    let y : it.reduced-j.result.1 ≡ (M.left x).0 = ap (λ r. r.1) start in
-    let yl : it.reduced-j.result.2 ≡ (M.left x).1 = ap (λ r. r.2) start in
-    let one = masked (it.reduced-j.result.0 + more) ∙ ap (λ i. (i + more) % 256) j in
-    let two : N.bit_and (it.reduced-j.result.0 + more + 64) 255 ≡ M.place x (more + 64) =
-      masked (it.reduced-j.result.0 + more + 64) ∙ ap (λ i. (i + more + 64) % 256) j
-      ∙ ap (λ i. i % 256) {x = M.turn x + more + 64} {y = M.turn x + (more + 64)} omega in
+    let j : it.reduced-j.result.0 ≡ M.turn it.args.x = ap (λ r. r.0) start in
+    let y : it.reduced-j.result.1 ≡ (M.left it.args.x).0 = ap (λ r. r.1) start in
+    let yl : it.reduced-j.result.2 ≡ (M.left it.args.x).1 = ap (λ r. r.2) start in
+    rw (it.crest.ensures.value, j, y, yl) refl
+
+pub crest-returns : needs.crest-returns-goal
+crest-returns it =
+    let i = it.args.i in
+    let one = masked i in
+    let two = masked (i + 64) in
     let sine = it.row-sh.ensures.value in
     let cosine = it.row-ch.ensures.value in
     let sh = ap (λ r. r.0) sine ∙ in_table waves _ 0 _ _ _ one it.element-value.is it.element-value-2.is in
@@ -52,11 +53,11 @@ wave-returns it =
     let ch = ap (λ r. r.0) cosine ∙ in_table waves _ 0 _ _ _ two it.element-value-4.is it.element-value-5.is in
     let cl = ap (λ r. r.1) cosine ∙ in_table waves _ 1 _ _ _ two it.element-value-4.is it.element-value-6.is in
     rw (it.fast_two_sum.ensures.value, it.fast_two_sum-h.ensures.value, it.small.is, it.two_prod_err.ensures.value,
-      it.p.is, it.drop.is, it.cosine_drop.ensures.value, it.bend.is, it.sine_bend.ensures.value, y, yl, sh, sl, ch, cl)
+      it.p.is, it.drop.is, it.cosine_drop.ensures.value, it.bend.is, it.sine_bend.ensures.value, sh, sl, ch, cl)
       refl
 
 -- What the code returns through its bits is the number itself.
-same_number : (x h : Float) → IsFinite h → canonicalize x ≡ h → x ≡ h
+pub same_number : (x h : Float) → IsFinite h → canonicalize x ≡ h → x ≡ h
 same_number (nan _ _ _) _ finite same = absurd (subst IsFinite (sym same) finite)
 same_number (inf _) _ _ same = same
 same_number (fin _ _ _) _ _ same = same

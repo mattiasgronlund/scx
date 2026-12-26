@@ -24,6 +24,7 @@ Accepted differences, each one with the same bits as its result:
  8. A parameter may have another name.
  9. `two_prod_err` is its branch for processors with an FMA.
 10. `f64::from(E)` is `(E) as f64`, where `E` ends with `as u32`.
+11. `at(&T, i)` is `T[i]`, where the entries of the table are single `u64`.
 
 `units.py` lists the files and the functions. A new function needs an entry there, and a rule here
 only if its texts differ in a new way. Some helpers, such as `at`, `fma` and `row`, must have the
@@ -543,6 +544,15 @@ def rows(unit, ts):  # rule 6
     return joined
 
 
+def single(unit, ts, i):  # rule 11
+    if ts[i] not in map(word, unit.tables) or ts[i + 1 : i + 2] != [P["["]]:
+        return None
+    if one(unit, unit.table_files[1], "const", ts[i][1]).ts[2:6] != toks(": &[u64"):
+        return None
+    j = end(ts, i + 1)
+    return [*toks("at(&"), ts[i], P[","], *ts[i + 2 : j - 1], P[")"]], j
+
+
 def rust_function(unit, file, name, params, used):
     f = Function(one(unit, file, "fn", name), False)
     body = with_fma(f.body) if name == "two_prod_err" else f.body
@@ -562,7 +572,7 @@ def rust_function(unit, file, name, params, used):
 
 def rattle_function(unit, file, name, used):
     f = Function(one(unit, file, "fn", name), True)
-    body = rows(unit, same_value(f))
+    body = scan(rows(unit, same_value(f)), functools.partial(single, unit))
     body = scan(values(unit, file, body, used), wrappers)
     types = [scan(t, wrappers) for _, t in f.params]
     return [p for p, _ in f.params], types, scan(f.result, wrappers), body
@@ -581,12 +591,13 @@ def equal(what, rust, rattle):
 
 
 def table(unit, file, name, rattle):
-    """The entries: two, three or four bit patterns, or, in Rust, a pair of `f64`."""
+    """The entries: one, two, three or four bit patterns, or, in Rust, a pair of `f64`."""
     ts = one(unit, file, "const", name).ts
     eq = find(ts, (P["="],), 0)
     amp = "&" if rattle else ""
     size = ts[eq - 2]
     forms = {f"[u64; {n}]": (n, "[" + ", ".join(["{}"] * n) + "]") for n in (2, 3, 4)}
+    forms["u64"] = (1, "{}")
     if not rattle:
         forms["(f64, f64)"] = (2, "(f64::from_bits({}), f64::from_bits({}))")
     fits = [form for kind, form in forms.items() if ts[2:eq] == toks(f": {amp}[{kind}; {size[1]}]")]

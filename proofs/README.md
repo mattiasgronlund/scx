@@ -9,6 +9,11 @@ have one limit: if the true value is within a part in `2^1000` of a tie, the dou
 permitted too. `powi` has the same limit where `|n|` is more than 17; for the other `n` the proof shows
 that no power is so near a tie. Rattle proves no more for its own functions, which the rare paths call.
 
+`sind`, `cosd` and `sincosd` are proved in part. The copy has `fast_sind` and `fast_cosd`, which return an
+`Option`. For all arguments, a result that they return is the double nearest to the sine or the cosine of
+that number of degrees, and a zero has the correct sign. The copy has no function for the arguments where
+they return `None`.
+
 | Function | Folder | Proved in the Rust form |
 |---|---|---|
 | `exp` | `fmath_exp/` | the fast path; the rare path calls Rattle's own proved `exp_nearest` |
@@ -21,6 +26,7 @@ that no power is so near a tie. Rattle proves no more for its own functions, whi
 | `sin`, `cos`, `sin_cos`, `tan` | `fmath_trig/` | the fast paths; the rare paths call Rattle's own `sin_almost_nearest` and so on |
 | `powf` | `fmath_power/` | the fast path, with those of `ln` and `exp`; the rare path calls Rattle's own `powf_almost_nearest` |
 | `powi` | `fmath_powi/` | the fast path; the rare path calls Rattle's own `powf_almost_nearest` |
+| `sind`, `cosd`, `sincosd` | `fmath_trig/` | the fast paths only, with the table of `sin` |
 
 | Path | What |
 |---|---|
@@ -54,7 +60,7 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
 
 ## What the proofs do not cover
 
-- **The Rust text itself.** `compare.py` makes the link, by ten rules that its first lines give. The
+- **The Rust text itself.** `compare.py` makes the link, by eleven rules that its first lines give. The
   rules have no proof, so review a change to them with care.
 - **The rare path of `exp` in Rust:** `fast_exp_edge`, `round_near_sub`, `round_near_wide` and
   `exact_exp.rs`.
@@ -63,7 +69,9 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
 - **Which NaN a function returns.** The promise is only that the result is a NaN. In Rust it is always the one
   quiet NaN. The NaN of Rattle's `powf_almost_nearest` can have another sign, so `print` changes it.
 - **`two_prod_err` without an FMA**, which wasm32 uses.
-- **The other functions of `fmath`:** `sind`, `cosd`, `sincosd` and `log`.
+- **The rare paths of `sind`, `cosd` and `sincosd`.** They have no copy in Rattle, which has no function of
+  an angle in degrees to call. About 1 call in 130 takes them, and so does each argument above `2^17`.
+- **The other function of `fmath`:** `log`.
 
 Tests cover these parts.
 

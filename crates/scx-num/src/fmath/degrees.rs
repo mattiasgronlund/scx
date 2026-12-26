@@ -1,5 +1,7 @@
 // Written for solidcorex. Apache-2.0.
-//! `sind`, `cosd` and `sincosd`: sine and cosine of an angle in degrees.
+//! `sind`, `cosd` and `sincosd`: sine and cosine of an angle in degrees. The fast paths are in
+//! `wave`. This is the rest: each argument above `2^17`, tiny results, and the arguments whose
+//! rounding test fails there. It takes every argument.
 //!
 //! The value is `sin(pi x / 180)` for the exact double `x`, correctly rounded (round to
 //! nearest, ties to even), so a DXF `ARC 0..90` ends exactly on its neighbour:
@@ -158,8 +160,10 @@ fn tiny_sin(quarters: u32, n: u32, r: f64, flip: bool) -> f64 {
     })
 }
 
-/// `sin(x pi/180)`.
-pub(super) fn sind(x: f64) -> f64 {
+/// `sin(x pi/180)`, for the arguments that `wave::fast_sind` leaves.
+#[cold]
+#[inline(never)]
+pub(super) fn sind_rare(x: f64) -> f64 {
     if !x.is_finite() {
         return f64::NAN;
     }
@@ -171,8 +175,10 @@ pub(super) fn sind(x: f64) -> f64 {
     if x < 0.0 { -v } else { v }
 }
 
-/// `cos(x pi/180)`.
-pub(super) fn cosd(x: f64) -> f64 {
+/// `cos(x pi/180)`, for the arguments that `wave::fast_cosd` leaves.
+#[cold]
+#[inline(never)]
+pub(super) fn cosd_rare(x: f64) -> f64 {
     if !x.is_finite() {
         return f64::NAN;
     }
@@ -180,8 +186,10 @@ pub(super) fn cosd(x: f64) -> f64 {
     quadrant(1, n, r)
 }
 
-/// `(sind(x), cosd(x))` over one reduction.
-pub(super) fn sincosd(x: f64) -> (f64, f64) {
+/// `(sin(x pi/180), cos(x pi/180))` over one reduction, as [`sind_rare`].
+#[cold]
+#[inline(never)]
+pub(super) fn sincosd_rare(x: f64) -> (f64, f64) {
     if !x.is_finite() {
         return (f64::NAN, f64::NAN);
     }
@@ -196,6 +204,7 @@ pub(super) fn sincosd(x: f64) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::super::fast_check::{count, log_uniform, uniform};
+    use super::super::wave::{cosd, sincosd, sind};
     use super::*;
     use crate::hash::Rng;
 

@@ -1,5 +1,6 @@
 //! `sin`, `cos`, `sin_cos` and `tan` of solidcorex's `fmath`, with a proof that they are correctly
-//! rounded, but for a value within a part in `2^1000` of a tie.
+//! rounded, but for a value within a part in `2^1000` of a tie. Also the fast paths of `sind`,
+//! `cosd` and `sincosd`, with a proof that each result they give is correctly rounded.
 //!
 //! The functions follow `fmath/wave` of the Rust crate line by line. `Real` is an `f64`
 //! whose operations need no proof that they give no NaN.
@@ -7,7 +8,7 @@
 mod tables;
 
 use core::num::MaybeNan;
-use tables::WAVE;
+use tables::{QUARTERS, WAVE};
 
 type Real = MaybeNan<f64>;
 
@@ -28,6 +29,13 @@ const CLEAR: Real = MaybeNan::new(f64::from_bits(0x3ff0_2040_0000_0000));
 const MOST: Real = 2048.0;
 /// `2^-27`.
 const LEAST: Real = MaybeNan::new(f64::from_bits(0x3e40_0000_0000_0000));
+/// 32/45, 45/32, and `pi/180` in two parts.
+const DEGREES_RATE: Real = MaybeNan::new(f64::from_bits(0x3fe6_c16c_16c1_6c17));
+const DEGREES_STEP: Real = 1.40625;
+const DEGREE_HIGH: Real = MaybeNan::new(f64::from_bits(0x3f91_df46_a252_9d39));
+const DEGREE_LOW: Real = MaybeNan::new(f64::from_bits(0x3c15_c1d8_becd_d291));
+const MOST_DEGREES: Real = 131_072.0;
+const ZERO: Real = 0.0;
 
 #[total]
 #[inline]
@@ -72,6 +80,28 @@ fn reduced(x: Real) -> (u64, Real, Real)
     (shifted.to_bits() & 255, y, e - k * STEP_LOW)
 }
 
+/// `(k mod 256, r)` for `x = k 45/32 + r`. `r` is exact.
+#[total]
+#[inline]
+fn degrees_reduced(x: Real) -> (u64, Real)
+    requires { specs.model.AreNear x }
+    ensures { result ≡ (specs.model.degrees_turn x, specs.model.degrees_left x) }
+{
+    let shifted = x * DEGREES_RATE + SHIFT;
+    let k = shifted - SHIFT;
+    (shifted.to_bits() & 255, x - k * DEGREES_STEP)
+}
+
+/// `r pi/180` in two parts.
+#[total]
+#[inline]
+fn radians(r: Real) -> (Real, Real)
+    ensures { result ≡ specs.model.radians r }
+{
+    let y = r * DEGREE_HIGH;
+    (y, two_prod_err(r, DEGREE_HIGH, y) + r * DEGREE_LOW)
+}
+
 /// `sin(x + more pi/128)` as a pair.
 #[total]
 #[inline]
@@ -80,8 +110,18 @@ fn wave(x: Real, more: u64) -> (Real, Real)
     ensures { result ≡ specs.model.wave x more }
 {
     let (j, y, yl) = reduced(x);
-    let [sh, sl] = WAVE[((j + more) & 255) as usize];
-    let [ch, cl] = WAVE[((j + more + 64) & 255) as usize];
+    crest(j + more, y, yl)
+}
+
+/// `sin(i pi/128 + y + yl)` as a pair.
+#[total]
+#[inline]
+fn crest(i: u64, y: Real, yl: Real) -> (Real, Real)
+    requires { specs.model.IsPlace i }
+    ensures { result ≡ specs.model.crest i y yl }
+{
+    let [sh, sl] = WAVE[(i & 255) as usize];
+    let [ch, cl] = WAVE[((i + 64) & 255) as usize];
     let (sh, sl) = row(sh, sl);
     let (ch, cl) = row(ch, cl);
     let bend = yl - sine_bend(y);
@@ -198,6 +238,59 @@ fn sin_cos_rare(x: f64) -> (f64, f64)
     }
 {
     (sin_rare(x), cos_rare(x))
+}
+
+/// The sine of `q` quarter turns, with the given zero.
+#[total]
+#[inline]
+fn at_quarter(q: u64, zero: Real) -> Real
+    ensures { result ≡ specs.model.at_quarter q zero }
+{
+    MaybeNan::new(f64::from_bits(QUARTERS[(q & 3) as usize])) + zero
+}
+
+/// The sine of an angle in degrees: the nearest `f64`, or `None`.
+#[total]
+#[inline]
+pub fn fast_sind(x: f64) -> Option<f64>
+    ensures { specs.degrees.OrNone (specs.degrees.Sine specs.degrees.nearest x) result }
+{
+    let z = Real::new(x);
+    if z.abs() <= MOST_DEGREES {
+        let (j, r) = degrees_reduced(z);
+        if r == ZERO && j & 63 == 0 {
+            let h = at_quarter(j >> 6, ZERO.copysign(x));
+            return Some(f64::from_bits(h.to_bits()));
+        }
+        let (y, yl) = radians(r);
+        let (h, l) = crest(j, y, yl);
+        if LEAST <= h.abs() && h + l * CLEAR == h {
+            return Some(f64::from_bits(h.to_bits()));
+        }
+    }
+    None
+}
+
+/// The cosine of an angle in degrees, as [`fast_sind`].
+#[total]
+#[inline]
+pub fn fast_cosd(x: f64) -> Option<f64>
+    ensures { specs.degrees.OrNone (specs.degrees.Cosine specs.degrees.nearest x) result }
+{
+    let z = Real::new(x);
+    if z.abs() <= MOST_DEGREES {
+        let (j, r) = degrees_reduced(z);
+        if r == ZERO && j & 63 == 0 {
+            let h = at_quarter((j >> 6) + 1, ZERO);
+            return Some(f64::from_bits(h.to_bits()));
+        }
+        let (y, yl) = radians(r);
+        let (h, l) = crest(j + 64, y, yl);
+        if LEAST <= h.abs() && h + l * CLEAR == h {
+            return Some(f64::from_bits(h.to_bits()));
+        }
+    }
+    None
 }
 
 /// `(h + l)/(g + m)` as a pair.

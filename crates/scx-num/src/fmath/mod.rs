@@ -25,7 +25,8 @@
 //! every input. `proofs/` holds the proofs of the three, and of `exp2`, `ln`,
 //! `log2`, `log10`, `ln_1p`, `atan`, `atan2`, `asin`, `acos`, `sin`, `cos`, `sin_cos`, `tan`,
 //! `sinh`, `cosh`, `sinh_cosh`, `tanh`, `exp_m1`, `asinh`, `acosh`, `atanh`, `powi` and `powf`,
-//! whose rare paths in Rust have no proof there.
+//! whose rare paths in Rust have no proof there. Of `sind`, `cosd` and `sincosd` only the fast
+//! paths are proved.
 //! `docs/research/70-fmath-correct-rounding.md` holds the design and each bound's proof.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
@@ -136,6 +137,14 @@
 //! | `powf` | 75.5 to 36.0 | 61.7 to 27.6 | 84.6 to 39.9 | 77.6 to 32.2 |
 //! | `powi`, `n` = 3 | 22.0 to 14.1 | 19.2 to 9.1 | 35.1 to 12.5 | 31.1 to 8.5 |
 //! | `powi`, `n` from -8 to 8 | 27.8 to 20.0 | 29.2 to 22.4 | 42.2 to 21.1 | 38.7 to 21.5 |
+//! | `sind` | 34.8 to 20.4 | 33.2 to 12.2 | 45.8 to 19.6 | 44.1 to 12.9 |
+//! | `cosd` | 33.3 to 20.2 | 28.6 to 12.1 | 43.6 to 19.4 | 38.2 to 12.6 |
+//! | `sincosd` | 53.7 to 24.6 | 47.5 to 18.3 | 74.0 to 25.1 | 69.6 to 19.6 |
+//!
+//! `sind`, `cosd` and `sincosd` have inputs in `[-360, 360]`. They are slower for tiny arguments,
+//! where the fast path gives no result: at `1e-9` degrees and below, a call costs 7 to 14 ns more on
+//! x86-64 and 5 to 20 ns more on wasm32. Above `2^17` degrees they cost the same on x86-64 and about
+//! 10% more on wasm32.
 //!
 //! Above 40 (`tanh`: above 20), `sinh` to `exp_m1` take their old paths. That costs the same as before on x86-64. On
 //! wasm32, `sinh` is slower there (34.9 to 46.7 waiting, 24.2 to 34.9 independent), and so is
@@ -317,21 +326,21 @@ pub fn sin_cos_terms(x: f64) -> ([f64; 3], [f64; 3]) {
 #[inline]
 #[must_use]
 pub fn sind(x: f64) -> f64 {
-    degrees::sind(x)
+    wave::sind(x)
 }
 
 /// The cosine of an angle in degrees, exact at every multiple of 90.
 #[inline]
 #[must_use]
 pub fn cosd(x: f64) -> f64 {
-    degrees::cosd(x)
+    wave::cosd(x)
 }
 
 /// `(sind(x), cosd(x))`, sharing one reduction.
 #[inline]
 #[must_use]
 pub fn sincosd(x: f64) -> (f64, f64) {
-    degrees::sincosd(x)
+    wave::sincosd(x)
 }
 
 /// The tangent.

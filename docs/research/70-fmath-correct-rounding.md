@@ -267,6 +267,21 @@ functions in `trig.rs`, which take over where the rounding test fails (about 1 c
   permits the second-nearest double if the value is within a part in `2^1000` of a tie. No such argument is
   known. A result of the fast path is always the nearest double.
 
+**12-26: `sind`, `cosd` and `sincosd` use the same table and the same sum**, for `|x| <= 2^17` degrees. The
+old code stays in `degrees.rs`, as the `*_rare` functions. They take over where the rounding test fails
+(5,833 of 750,000 random arguments in `[-360, 360]`), above `2^17`, and where the result is below `2^-27`.
+
+- **The reduction** is `x = k 45/32 + r`, because 45/32 degrees are `pi/128`. The product and the difference
+  are exact. So only `r pi/180` has an error, and as a pair it is within `2^-110`.
+- **Multiples of 90** are taken from a table of four entries. They are the only arguments with a result of zero.
+- **`sind(30)`** and the other results of one half pass the rounding test.
+- **What the proof promises.** A result of the fast path is the nearest double, and a zero has the sign of `x`
+  (`cosd`: `+0`). The rare functions have no proof.
+- **What a proof of the rare part needs.** Rattle's private `nearest/refined` has a comparison of `sin^2` with
+  a tie, in 2, 4 or 64 limbs, and a search. A copy also needs its private proof files. New proofs are
+  necessary for `pi/180` in many limbs, for the exact reduction by 90, and for tiny results, where fixed
+  places are not enough. This work is not done.
+
 ### 4.4 `asin`, `acos`, `atan`, `atan2`
 
 | path | bound | radius | seen |

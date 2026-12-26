@@ -361,12 +361,18 @@ TRIG = Unit(
         ("lib", "fast_two_sum"): "eft",
         ("lib", "two_prod_err"): "eft",
         ("lib", "reduced"): "wave",
+        ("lib", "degrees_reduced"): "wave",
+        ("lib", "radians"): "wave",
         ("lib", "wave"): "wave",
+        ("lib", "crest"): "wave",
         ("lib", "sine_bend"): "wave",
         ("lib", "cosine_drop"): "wave",
         ("lib", "sin"): "wave",
         ("lib", "cos"): "wave",
         ("lib", "sin_cos"): "wave",
+        ("lib", "at_quarter"): "wave",
+        ("lib", "fast_sind"): "wave",
+        ("lib", "fast_cosd"): "wave",
         ("lib", "quotient"): "wave",
         ("lib", "tan"): "wave",
     },
@@ -375,7 +381,11 @@ TRIG = Unit(
             "fast_two_sum": "crate::eft",
             "two_prod_err": "crate::eft",
             "at": "super::dd",
+            "QUARTERS": "super::wave_table",
             "WAVE": "super::wave_table",
+            "sind_rare": "super::degrees",
+            "cosd_rare": "super::degrees",
+            "sincosd_rare": "super::degrees",
             "sin_rare": "super::trig",
             "cos_rare": "super::trig",
             "sin_cos_rare": "super::trig",
@@ -389,6 +399,15 @@ TRIG = Unit(
         ("mod", "cos"): "fn cos(x: f64) -> f64 { wave::cos(x) }",
         ("mod", "sin_cos"): "fn sin_cos(x: f64) -> (f64, f64) { wave::sin_cos(x) }",
         ("mod", "tan"): "fn tan(x: f64) -> f64 { wave::tan(x) }",
+        ("mod", "sind"): "fn sind(x: f64) -> f64 { wave::sind(x) }",
+        ("mod", "cosd"): "fn cosd(x: f64) -> f64 { wave::cosd(x) }",
+        ("mod", "sincosd"): "fn sincosd(x: f64) -> (f64, f64) { wave::sincosd(x) }",
+        ("wave", "sind"): "fn sind(x: f64) -> f64"
+        " { match fast_sind(x) { Some(sine) => sine, None => sind_rare(x), } }",
+        ("wave", "cosd"): "fn cosd(x: f64) -> f64"
+        " { match fast_cosd(x) { Some(cosine) => cosine, None => cosd_rare(x), } }",
+        ("wave", "sincosd"): "fn sincosd(x: f64) -> (f64, f64) { match (fast_sind(x), fast_cosd(x))"
+        " { (Some(sine), Some(cosine)) => (sine, cosine), _ => sincosd_rare(x), } }",
         ("lib", "row"): "fn row(high: u64, low: u64) -> (Real, Real)"
         " { ( MaybeNan::new(f64::from_bits(high)), MaybeNan::new(f64::from_bits(low)), ) }",
         ("lib", "sin_rare"): "fn sin_rare(x: f64) -> f64"
@@ -400,15 +419,18 @@ TRIG = Unit(
         " { if x.is_nan() { return f64::NAN; } x.tan_almost_nearest() }",
     },
     heads={
-        "lib": "mod tables; use core::num::MaybeNan; use tables::WAVE; type Real = MaybeNan<f64>;",
+        "lib": "mod tables; use core::num::MaybeNan; use tables::{QUARTERS, WAVE}; type Real = MaybeNan<f64>;",
         "rt_tables": "",
     },
-    tables=("WAVE",),
+    tables=("WAVE", "QUARTERS"),
     table_files=("wave_table", "rt_tables"),
     not_proved=(
         "of `sin`, `cos`, `sin_cos` and `tan`, the Rust `sin_rare`, `cos_rare`, `sin_cos_rare` and"
         " `tan_rare` in `trig.rs`, with `accurate.rs` (Rattle's copies call its own"
         " `sin_almost_nearest` and so on, proved but for a value within a part in `2^1000` of a tie)",
+        "of `sind`, `cosd` and `sincosd`, each result that the fast path does not give: `sind_rare`,"
+        " `cosd_rare` and `sincosd_rare` in `degrees.rs`, with `accurate.rs`. They have no copy in"
+        " Rattle, so only `fast_sind` and `fast_cosd` are proved",
     ),
 )
 

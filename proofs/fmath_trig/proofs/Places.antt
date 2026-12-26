@@ -26,7 +26,7 @@ from reals.Rational.RatLaws use nat-add, nat-mul
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-angle-add : (a b c : ℚ) → a + b ≡ c → angle_of c ≡ angle_of a +ℝ angle_of b
+pub angle-add : (a b c : ℚ) → a + b ≡ c → angle_of c ≡ angle_of a +ℝ angle_of b
 angle-add a b c is = to_≡ (
     S.lin (S.multiple π/2 (of_≡ (ap rat (sym is) ∙ rat-add a b))) (reify atom) unfold follows in tt)
 
@@ -40,6 +40,9 @@ periodic turns r =
     ∙ sin-turns k r
     ∙ turned-mod k r
     ∙ ap (λ n. turned n r) {y = 0} omega
+
+whole_quarter : rat {R = ℝ} (nat 64) *ℝ rat (1 // 64) ≡ rat 𝟙
+whole_quarter = sym (rat-mul (nat 64) (1 // 64)) ∙ ap rat (lin tt (reify atom) unfold follows in tt)
 
 -- The sine of a quarter turn more is the cosine.
 pub quarter_on : (i k : ℕ) → N.◌<◌ i 256 → k ≡ N.◌%◌ (N.◌+◌ i 64) 256 → sin (angle_of (nat k)) ≡ cos (angle_of (nat i))
@@ -58,9 +61,6 @@ quarter_on i k small is =
               (sym (nat-add k 256) ∙ ap nat h ∙ nat-add i 64)))
           ∙ on
     ]
-  where
-    whole_quarter : rat {R = ℝ} (nat 64) *ℝ rat (1 // 64) ≡ rat 𝟙
-    whole_quarter = sym (rat-mul (nat 64) (1 // 64)) ∙ ap rat (lin tt (reify atom) unfold follows in tt)
 
 abbrev pub rest_of : (x : Float) → Counted x → ℝ
 rest_of x it = rat (val x) -ℝ angle_of (steps_of it.number)
@@ -82,19 +82,18 @@ rest_near x it rest =
             (reify atom) unfold follows in tt;
     }
 
-pub rest_is : (x : Float) (more : ℕ) (it : Counted x)
-    → sin (angle_of (nat (M.place x more)) +ℝ rest_of x it) ≡ sin (rat (val x) +ℝ angle_of (nat more))
-rest_is x more it =
-    let n = it.number in
-    let i = M.place x more in
+-- An angle θ that is near n steps: the place of the table and the rest have its sine.
+pub same_turn : (θ : ℝ) (n j more : ℕ)
+    → j ≡ N.◌%◌ n 256
+    → sin (angle_of (nat (N.◌%◌ (N.◌+◌ j more) 256)) +ℝ (θ -ℝ angle_of (steps_of n))) ≡ sin (θ +ℝ angle_of (nat more))
+same_turn θ n j more bits =
+    let i = N.◌%◌ (N.◌+◌ j more) 256 in
     let a = N.◌/◌ (N.◌+◌ n more) 256 in
     let b = N.◌*◌ 3 (2 ^ 43) in
-    let bits = it.bits in
     let sum : nat n + nat more ≡ nat i + nat (N.◌*◌ 256 a) =
       sym (nat-add n more) ∙ ap nat {y = N.◌+◌ i (N.◌*◌ 256 a)} (omega only bits) ∙ nat-add _ _ in
     let start : nat base ≡ nat (N.◌*◌ 256 b) = ap nat {x = base} {y = N.◌*◌ 256 b} omega in
     let k = steps_of n in
-    let θ : ℝ = rat (val x) in
     let first = angle-add (nat i) (nat (N.◌*◌ 256 a)) _ refl in
     let second = angle-add k (nat more + nat (N.◌*◌ 256 b)) (nat i + nat (N.◌*◌ 256 a))
         (lin (sum & start) (reify atom) unfold follows in tt) in
@@ -103,3 +102,16 @@ rest_is x more it =
     ∙ ap sin {y = θ +ℝ angle_of (nat more) +ℝ angle_of (nat (N.◌*◌ 256 b))}
         (to_≡ (S.lin (of_≡ first & of_≡ second & of_≡ third) (reify atom) unfold follows in tt))
     ∙ periodic b _
+
+pub rest_is : (x : Float) (more : ℕ) (it : Counted x)
+    → sin (angle_of (nat (M.place x more)) +ℝ rest_of x it) ≡ sin (rat (val x) +ℝ angle_of (nat more))
+rest_is x more it = same_turn (rat (val x)) it.number (M.turn x) more it.bits
+
+-- 64 steps are a quarter turn.
+pub no_more : (θ : ℝ) → sin (θ +ℝ angle_of (nat 0)) ≡ sin θ
+no_more θ = ap sin (to_≡ (S.lin tt (reify atom) unfold follows in tt))
+
+pub quarter_more : (θ : ℝ) → sin (θ +ℝ angle_of (nat 64)) ≡ cos θ
+quarter_more θ =
+    ap sin {y = θ +ℝ π/2} (to_≡ (S.lin (S.multiple π/2 (of_≡ whole_quarter)) (reify atom) unfold follows in tt))
+    ∙ sin-add-π/2 _

@@ -112,17 +112,24 @@ almost : (v : ℝ) (y : Float) → Rounds binary64 v y → AlmostRounds binary64
 unfolding AlmostRounds
 almost _ _ it go = go (inl it)
 
+pub sine_margin : Margin (part * nat 80) M.clear
+sine_margin = wide.0
+
 -- A value that is 0 has no such pair.
-pub nonzero : {e : ℚ} {sum : Float × Float} → e ≤ 1 // 2 → IsNormal e (rat 𝟘) sum → ⊥
-nonzero {e} {sum} small it =
-    let self : R.◌≤◌ (rat {R = ℝ} 𝟘) (rat 𝟘) = S.lin tt (reify atom) unfold S.follows in tt in
+pub nonzero_value : {e : ℚ} {v : ℝ} {sum : Float × Float}
+    → e ≤ 1 // 2 → IsNormal e v sum → R.◌≤◌ v R.𝟘 → R.◌≤◌ R.𝟘 v → ⊥
+nonzero_value {e} {v} {sum} small it under over =
     let some : 𝟘 ≤ abs (val sum.0) = lin it.range (reify atom) unfold follows in tt in
-    let lo = at_least it.near 𝟘 self in
-    let hi = at_most it.near 𝟘 self in
+    let lo = at_least it.near 𝟘 (S.lin over (reify atom) unfold S.follows in tt) in
+    let hi = at_most it.near 𝟘 (S.lin under (reify atom) unfold S.follows in tt) in
     elim (abs_cases (val sum.0)) [
       | inl c ↦ lin (c & lo & hi & it.low & it.range & small ✕ some) (reify atom) unfold follows in tt
       | inr c ↦ lin (c & lo & hi & it.low & it.range & small ✕ some) (reify atom) unfold follows in tt
     ]
+
+pub nonzero : {e : ℚ} {sum : Float × Float} → e ≤ 1 // 2 → IsNormal e (rat 𝟘) sum → ⊥
+nonzero small it =
+    nonzero_value small it (S.lin tt (reify atom) unfold S.follows in tt) (S.lin tt (reify atom) unfold S.follows in tt)
 
 at_start : (x : Float) → sin (angle x 0) ≡ sin (rat (val x))
 at_start x = ap sin (to_≡ (S.lin tt (reify atom) unfold S.follows in tt))

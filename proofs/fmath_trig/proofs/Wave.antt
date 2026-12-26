@@ -267,36 +267,31 @@ IsLarge h = 1 // (2 ^ 27) ≤ abs (val h)
 abbrev pub IsMiddle : ℕ → Type 0
 IsMiddle i = (N.◌≤◌ 22 (N.◌%◌ i 128)) × (N.◌≤◌ (N.◌%◌ i 128) 106)
 
-pub record Waved (x : Float) (more : ℕ) : Type 0 where
-  pub start : Good (M.wave x more).0
-  pub near : IsLarge (M.wave x more).0 → IsNormal (part * nat 80) (sin (angle x more)) (M.wave x more)
-  pub middle : IsMiddle (M.place x more) → IsNormal (part * nat 33) (sin (angle x more)) (M.wave x more)
+-- What `crest` gives, for a place n in the table and a rest: the sine v of the angle.
+pub record Crested (n : ℕ) (y z : Float) (v : ℝ) : Type 0 where
+  pub start : Good (M.crest n y z).0
+  pub near : IsLarge (M.crest n y z).0 → IsNormal (part * nat 80) v (M.crest n y z)
+  pub middle : IsMiddle (N.◌%◌ n 256) → IsNormal (part * nat 33) v (M.crest n y z)
 
-mod _ (x : Float) (more : ℕ) (it : Counted x) (rest : Left x (steps_of it.number)) where
+mod _ (n : ℕ) (y z : Float) (r : ℝ) (good : Good y × Good z) (size : val y ≤± furthest)
+    (less : val z ≤± 1 // (2 ^ 53) * abs (val y) + 1 // (2 ^ 62)) (about : About r (val y + val z) (1 // (2 ^ 109))) where
   i : ℕ
-  i = M.place x more
+  i = N.◌%◌ n 256
 
   k : ℕ
-  k = M.place x (N.◌+◌ more 64)
+  k = N.◌%◌ (N.◌+◌ n 64) 256
 
   one : Row i (M.entry i 0) (M.entry i 1)
   unfolding i
-  one = row_is (M.place x more) omega
+  one = row_is (N.◌%◌ n 256) omega
 
   two : Row k (M.entry k 0) (M.entry k 1)
   unfolding k
-  two = row_is (M.place x (N.◌+◌ more 64)) omega
-
-  y : Float
-  y = (M.left x).0
-
-  z : Float
-  z = (M.left x).1
+  two = row_is (N.◌%◌ (N.◌+◌ n 64) 256) omega
 
   parts : (it' : Chosen (val y) (val z)) → Parts (M.entry i 0) (M.entry i 1) (M.entry k 0) (M.entry k 1) y z it'.a
-  unfolding y z
   parts c = record {
-    good = (one.good, two.good, rest.good);
+    good = (one.good, two.good, good);
     rest = c.rest;
     sine = (one.most, of_abs _ _ one.low);
     cosine =
@@ -310,22 +305,20 @@ mod _ (x : Float) (more : ℕ) (it : Counted x) (rest : Left x (steps_of it.numb
   }
 
   near : (c : Chosen (val y) (val z))
-      → About (sin (angle x more))
+      → About (sin (angle_of (nat i) +ℝ r))
         (exact (val (M.entry i 0)) (val (M.entry i 1)) (val (M.entry k 0)) (val (M.entry k 1)) (val y) (val z))
         (error (abs (val (M.entry i 0))) c.a)
-  unfolding i k y z
+  unfolding i k
   near c =
       let p = parts c in
-      let on = quarter_on (M.place x more) (M.place x (N.◌+◌ more 64)) omega omega in
-      same_real
-        (angle_sum (angle_of (nat (M.place x more))) (rest_of x it) _ _ _ _ _ _ c.a one.near (same_real two.near on)
-          (rest_near x it rest) p.rest p.sine p.cosine)
-        (rest_is x more it)
+      let on = quarter_on (N.◌%◌ n 256) (N.◌%◌ (N.◌+◌ n 64) 256) omega omega in
+      angle_sum (angle_of (nat (N.◌%◌ n 256))) r _ _ _ _ _ _ c.a one.near (same_real two.near on) about p.rest p.sine
+        p.cosine
 
-  pub waved_at : Waved x more
-  unfolding i k y z S
-  waved_at =
-      let c = chosen (val y) (val z) rest.size rest.low in
+  pub crested : Crested n y z (sin (angle_of (nat (N.◌%◌ n 256)) +ℝ r))
+  unfolding i k S
+  crested =
+      let c = chosen (val y) (val z) size less in
       let p = parts c in
       let s = summed _ _ _ _ _ _ c.a p in
       let n = near c in
@@ -338,5 +331,21 @@ mod _ (x : Float) (more : ℕ) (it : Counted x) (rest : Left x (steps_of it.numb
         middle = λ m. large_row p s n (one.middle m);
       }
 
+pub record Waved (x : Float) (more : ℕ) : Type 0 where
+  pub start : Good (M.wave x more).0
+  pub near : IsLarge (M.wave x more).0 → IsNormal (part * nat 80) (sin (angle x more)) (M.wave x more)
+  pub middle : IsMiddle (M.place x more) → IsNormal (part * nat 33) (sin (angle x more)) (M.wave x more)
+
 pub waved : (x : Float) (more : ℕ) → M.IsNear x → Waved x more
-waved x more X = let it = counted x X in waved_at x more it (left x X it)
+waved x more X =
+    let it = counted x X in
+    let rest = left x X it in
+    let c =
+      crested (N.◌+◌ (M.turn x) more) (M.left x).0 (M.left x).1 (rest_of x it) rest.good rest.size rest.low
+        (rest_near x it rest) in
+    let on = rest_is x more it in
+    record {
+      start = c.start;
+      near = λ big. subst (λ v. IsNormal (part * nat 80) v (M.wave x more)) on (c.near big);
+      middle = λ m. subst (λ v. IsNormal (part * nat 33) v (M.wave x more)) on (c.middle m);
+    }
