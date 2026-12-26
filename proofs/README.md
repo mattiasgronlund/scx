@@ -77,6 +77,7 @@ the first run of `check.sh` takes about 5 minutes on 12 cores, and later runs ta
 - **The rare paths of `sind`, `cosd` and `sincosd`.** They have no copy in Rattle, which has no function of
   an angle in degrees to call. About 1 call in 130 takes them, and so does each argument above `2^17`.
 - **The rare path of `log` in Rust.** `log_rare` also decides all special values.
+- **`erfc` and `ln_gamma`.** They have no copy in Rattle.
 
 Tests cover these parts.
 
