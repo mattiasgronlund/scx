@@ -1214,6 +1214,10 @@ fn newton<const N: usize>(
 /// value before it. If it does not, the next point is [`Bracket::halfway`]. Each step then
 /// halves the least value or the bracket (or doubles the distance from its finite end), and
 /// the sum of these steps is below [`SEARCH_STEPS`].
+///
+/// The root can be an end of the bracket, thus a sample. Two searches that share a sample do
+/// not both give it: `p` would have two roots within half a unit in the last place of it, and
+/// at most `6 u^2 S` there, which is too small for the sure sign of a sample.
 #[inline(never)]
 fn polish<const N: usize>(c: &Poly<N>, mut bracket: Bracket, mut x: f64) -> f64 {
     let g = gamma::<N>();
@@ -1231,10 +1235,12 @@ fn polish<const N: usize>(c: &Poly<N>, mut bracket: Bracket, mut x: f64) -> f64 
             step = (next - x).abs();
         }
         least = least.min(p.abs());
-        x = next;
-        if step <= FINE_STEP * x.abs() && !outward {
-            break;
+        if step <= FINE_STEP * next.abs() && !outward {
+            // Newton's point, not a midpoint. It can round to an end of the bracket, when the
+            // root is that near to it.
+            return (x - p / d).max(bracket.a).min(bracket.b);
         }
+        x = next;
     }
     x
 }
@@ -1254,7 +1260,8 @@ impl Bracket {
     /// The bracket shrunk to `x` (where `p` is `p`, its sign sure) and the next point with
     /// the step's length: Newton's from `x`, or, when that leaves the bracket, its midpoint
     /// (or, with an infinite end, twice the distance from the finite one: `true`, for such a
-    /// step says nothing of how near the root is). `None` when the step does not move `x`.
+    /// step says nothing of how near the root is). `None` when the step does not move `x`:
+    /// also for `x` at the finite end, where twice the distance is no distance.
     fn step(&mut self, x: f64, p: f64, d: f64) -> Option<(f64, f64, bool)> {
         if (p > 0.0) == self.rising {
             self.b = x;
@@ -1268,6 +1275,9 @@ impl Bracket {
         }
         if !(next > self.a && next < self.b) {
             (next, outward) = self.halfway(x);
+            if outward && next == x {
+                return None;
+            }
         }
         Some((next, (next - x).abs(), outward))
     }
@@ -1385,6 +1395,45 @@ mod tests {
             let r = solve_quartic(&bits.map(f64::from_bits), 0.0);
             assert!(r.iter().any(|x| (x + 1.0).abs() <= 1e-9), "{r:?}");
         }
+    }
+
+    // The root is less than half a unit in the last place above the bracket's lower end, so
+    // Newton's point rounds to this end. The search went on by halves and gave a point 2.6
+    // units from the root.
+    #[test]
+    fn polish_gives_the_end_of_the_bracket_nearest_the_root() {
+        let c = [
+            0xc02f_6176_70ba_c82e,
+            0x4036_5133_4450_bf9b,
+            0xc025_7100_d6b3_fc87,
+            0x3ffb_f68e_641a_8aef,
+        ]
+        .map(f64::from_bits);
+        let (a, b) = (0x3ffe_76e2_0681_1ff2, 0x3ffe_76e2_0682_e1c3);
+        let (lo, hi) = (f64::from_bits(a), f64::from_bits(b));
+        let bracket = Bracket {
+            lo,
+            hi,
+            a: lo,
+            b: hi,
+            rising: true,
+        };
+        let x = f64::from_bits(0x3ffe_76e2_0681_2048);
+        assert_eq!(polish(&Poly::exact(c), bracket, x).to_bits(), a);
+    }
+
+    // An outer start whose distance underflows is the sample itself, and twice the distance
+    // from it is no step: the search stayed there for all its steps.
+    #[test]
+    fn a_search_at_its_finite_end_stops() {
+        let mut bracket = Bracket {
+            lo: 1.0,
+            hi: f64::INFINITY,
+            a: 1.0,
+            b: f64::INFINITY,
+            rising: true,
+        };
+        assert_eq!(bracket.step(1.0, -1.0, -1.0), None);
     }
 
     // One root and a complex pair near 62, and a root by `1.3e20`: the bracket of the first
