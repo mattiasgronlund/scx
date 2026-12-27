@@ -1215,9 +1215,8 @@ fn newton<const N: usize>(
 /// halves the least value or the bracket (or doubles the distance from its finite end), and
 /// the sum of these steps is below [`SEARCH_STEPS`].
 ///
-/// The root can be an end of the bracket, thus a sample. Two searches that share a sample do
-/// not both give it: `p` would have two roots within half a unit in the last place of it, and
-/// at most `6 u^2 S` there, which is too small for the sure sign of a sample.
+/// The root can be an end of the bracket, thus a sample. If the two searches that share this
+/// sample both give it, [`Roots::push_distinct`] keeps it once.
 #[inline(never)]
 fn polish<const N: usize>(c: &Poly<N>, mut bracket: Bracket, mut x: f64) -> f64 {
     let g = gamma::<N>();
@@ -1281,7 +1280,7 @@ impl Bracket {
     /// The midpoint, or, with an infinite end, the point twice as far from the finite one
     /// as `x` (and `true`). An outer search can start at its finite end, or one unit in the
     /// last place from it, where twice the distance rounds to `x`. Thus there is a least
-    /// distance, and the next point is always further out than `x`.
+    /// distance, and the next point is always further out than `x`. A NaN stays a NaN.
     fn halfway(&self, x: f64) -> (f64, bool) {
         if self.a.is_finite() && self.b.is_finite() {
             (self.a + 0.5 * (self.b - self.a), false)
@@ -1292,7 +1291,10 @@ impl Bracket {
                 (self.hi, -1.0)
             };
             let least = (4.0 * f64::EPSILON * x.abs()).max(f64::MIN_POSITIVE);
-            (end + way * (2.0 * (x - end).abs()).max(least), true)
+            // Not `max`, which loses a NaN: a search that is not finite must stay so.
+            let twice = 2.0 * (x - end).abs();
+            let far = if twice < least { least } else { twice };
+            (end + way * far, true)
         }
     }
 }
@@ -1450,6 +1452,22 @@ mod tests {
             rising: false,
         };
         assert_eq!(polish(&Poly::exact([-4.0, 0.0, 1.0]), bracket, 0.0), -2.0);
+    }
+
+    // `(x + 4)(x - 1.75)(x - 2)` in a bracket of its root 2. From a NaN, `f64::max` gave a
+    // finite point again, and the search went to the root -4, which is not in the bracket.
+    #[test]
+    fn a_search_from_nan_stays_nan() {
+        let bracket = Bracket {
+            lo: 1.875,
+            hi: 3.0,
+            a: 1.875,
+            b: 3.0,
+            rising: true,
+        };
+        let c = Poly::exact([14.0, -11.5, 0.25, 1.0]);
+        assert_eq!(polish(&c, bracket, 2.5), 2.0);
+        assert!(polish(&c, bracket, f64::NAN).is_nan());
     }
 
     // One root and a complex pair near 62, and a root by `1.3e20`: the bracket of the first
