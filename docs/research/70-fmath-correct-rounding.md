@@ -460,9 +460,9 @@ outside the range of the fast path.
 - **What is not proved.** That no value of `erfc` is within that limit of a midpoint (§5).
 - **How to run it again.** In a checkout of that tag, `python3 proofs/compare.py --part erfc --scx SCX` compares the
   two texts. It needs the change to the slow paths of `exp` in SCX. `proofs/check.sh RATTLE` checks the proofs.
-
-TIME-SLOW-erfc
-
+- **Time of `erfc`.** MEASURED 2026-12-27 on a Ryzen 9 3900X, one core pinned. An argument from -5 to 10 takes the same
+  time as before on x86-64, 113 ns. The slowest call found takes 20 µs on x86-64 and 48 µs on wasm32. Before the new
+  last phase (§4.0), these were 22 µs and 57 µs.
 - `ln Gamma(x)` has zeros at 1 and 2 and, between the poles, two in each unit interval below -2.
   `z B(z)` and `ln(1 + z)` keep their relative accuracy at the first two. For `x <= -1/2` there is no
   double-double path: the accurate phase takes `ln(pi / (a sin(pi f))) - ln Gamma(a)` with `a = -x` and
