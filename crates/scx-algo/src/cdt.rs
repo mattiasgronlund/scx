@@ -172,17 +172,17 @@ struct Tri {
     c: [u8; 3],
 }
 
-/// `a` turned so that its entry `k` (taken mod 3) comes first.
+/// `a` turned so that its entry `k` (0, 1 or 2) comes first.
 fn turn<T: Copy>(a: [T; 3], k: usize) -> [T; 3] {
     let [x, y, z] = a;
-    match k % 3 {
+    match k {
         0 => [x, y, z],
         1 => [y, z, x],
         _ => [z, x, y],
     }
 }
 
-/// Entry `k` (mod 3) of `a`.
+/// Entry `k` (0, 1 or 2) of `a`.
 fn nth<T: Copy>(a: [T; 3], k: usize) -> T {
     let [x, ..] = turn(a, k);
     x
@@ -1137,7 +1137,7 @@ impl Cdt {
                 v: turn(tri.v, i),
             });
             // Across the side (v, tri.v[i + 2]): the next triangle counter-clockwise.
-            t = nth(tri.n, i + 1);
+            t = nth(tri.n, (i + 1) % 3);
             if t == start {
                 return Ok(());
             }
