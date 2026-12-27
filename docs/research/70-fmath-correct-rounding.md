@@ -102,6 +102,12 @@ for `powf` and the rare paths of the hyperbolic functions and `exp_m1`. `docs/06
   2,508 inputs over the domain and for the vendored worst cases, with both evaluations forced: at most
   9.5 us on x86-64 and 33 us on `wasm32-wasip1`. Of the 1,000 worst cases, 995 are in `(-745, 709.78)`;
   128 bits decide 551 of them and 512 bits the other 444. The function before had the same limit.
+- **The bound, by hand.** `h + l` is within `2^-70.2` of `e^z 2^-e`, and the test allows `2^-68`. With `|r| < 2^-13.53`
+  and `k C2` below `2^-21.1`: the reduction is off by `2^-73.4` (the rest of `ln(2)/4096` after `C1 + C2`, `2^-98.2`,
+  times `k`, and two roundings), the series by `2^-74.5`, the sum of the low parts by `2^-74.0`, all times a
+  table value below 2; the products by `2^-71.2`, most of it the product of the two low parts, which is left out. The
+  tables' own rest is below `2^-106`. All 192 table entries and the constants were computed again in 90 digits, with
+  the same bits. The largest error seen in 400,000 pairs is `2^-71.09`.
 - **What is proved.** `fast_exp_near_correct` in Fushimi's `rocq/theories/FastExp.v`: a value that the
   path returns for a finite `x` is `e^x` rounded to nearest. That proof is about a copy of Fushimi's
   Rust in Rocq. A second proof, in Rattle (<https://github.com/anthropics/rattle>), is about the text
@@ -125,6 +131,9 @@ for `powf` and the rare paths of the hyperbolic functions and `exp_m1`. `docs/06
 error. Outside `[-1019, 1022]`, `fast_exp_edge` gives the results that are subnormal or near the overflow.
 In Fushimi the product is in `fast_exp_by`, and `exp2_rn` uses it.
 
+- **The bound, by hand.** `by_ln2` is within `2^-95`, and its low part is below `2^-43`, which is small beside
+  `k C2`. So the bound of `fast_exp` above holds, `2^-70.2` against the `2^-68` that the test allows. The largest
+  error seen is `2^-72.5`.
 - **The last phase does not change.** `accurate::exp2` takes the arguments that the rounding test leaves,
   3 to 4 in 100,000: 128 bits, and then 512. It is the same code as before.
 - **Whole numbers are exact.** The fast path or `accurate::exp2` gives them. The second makes the power of two
@@ -224,18 +233,25 @@ It is within `2^-65` relative. The text above now holds for `ln_rare`, `log2_rar
 the three functions as they were. They take over where the rounding test of the fast path fails, 1 call in
 2,000 (seen on 10 million random inputs), and for the arguments that are not normal or not above 0.
 
-- **The reduction.** `x = 2^k m` with `m` in `[0.708, 1.418)`, and `ln(x) = k ln(2) - ln(c) + ln(1 + r)`, with
+- **The reduction.** `x = 2^k m` with `m` in `[0.708, 1.418)` and `k` from -1022 to 1024 (1024 for an `x` from
+  `1.41796875 2^1023` up), and `ln(x) = k ln(2) - ln(c) + ln(1 + r)`, with
   `r = m c - 1` and `|r| < 0.0053`. The table has 128 rows. Its numbers `c` have at most 9 significant bits, so
   no step of `fast_ln` needs a fused multiply-add: `m` splits into 24 places and a rest, and both products
   with `c` are exact.
 - **The series** goes to `r^9`. The half square is exact for the 24 places, and a short product adds the rest.
 - **`log2` and `log10`** multiply the pair of `fast_ln` by `1/ln(2)` or `1/ln(10)` in two parts. The product adds
   less than `2^-98`, so the same test holds. An exact result, such as `log2(8)`, passes the test.
+- **The bound, by hand,** for each row and in pieces of a row. `fast_ln` is within `2^-67.5` of the logarithm, relative,
+  and the test allows `2^-64.99`. The worst place is just below `x = 1.0039`, the end of the row with `c = 1`: there
+  the roundings of the cubic part make `2^-68.3` and those of the last sums `2^-69.6`. The next row has `2^-67.8`, all
+  others `2^-69.3` or less, and any `k` but 0 `2^-73.8` or less. The largest error seen is `2^-69.4`. All 128
+  rows were computed again with integers of 400 bits, with the same bits; `m c - 1` is a double for every `m` of
+  every row.
 - **Next to 1** the test fails more frequently: `1 + d` with a small `d` has a logarithm near a tie, because `d`
   has few bits.
-- **The other functions.** `ln_gamma` and the rare paths of `ln_1p`, `log` to any base, `powf` and the inverse
-  hyperbolic functions still use `split`, through `ln_dd` and its relatives. The fast paths of these functions,
-  but not `ln_gamma`, use `fast_ln` (§4.2a, §4.6).
+- **The other functions.** `ln_gamma` still uses `split`, through `ln_dd` and its relatives. So do the slow paths of
+  `ln_1p`, of `log` to any base, of the inverse hyperbolic functions and of `powf`. The fast paths of these use
+  `fast_ln` (§4.2a, §4.6).
 - **The last phase does not change.** `accurate::ln`, `accurate::log2` and `accurate::log10` take what the
   double-double phase leaves: 128 bits, and then 512. It is the same code as before.
 - **What decides at the end of the ladder.** For `ln` and `log2`, V. Lefèvre and J.-M. Muller (the paper of §4.1,
@@ -443,6 +459,11 @@ the functions from before, with the same code. They take the arguments that the 
 - **The sum** is `s + c y`, exact in two parts, and small terms: `c (sin(y) - y) - s (1 - cos(y))`. Doubles are
   enough for them.
 - **The bound** is `80 2^-68` of the result. The rounding test allows `127 2^-68`.
+  By hand it is `2^-62.1`, with the largest size of every rounding added up. That is reached beside a
+  multiple of `pi`, at an odd multiple of `pi/256`, where the result is half the table's sine: the roundings of
+  the products and sums make most of it, the end of the cosine's series 1 part in 8, and the reduction next to
+  nothing (`pi/128` is held to `2^-133`). The largest error seen is `2^-63.7`, in 1,700 million inputs. All 256
+  entries and the constants were computed again with integers of 400 bits, with the same bits.
 - **A tiny argument.** Below `2^-27` in size, also for 0, the sine is the argument and the cosine is 1. The
   functions return them at once, as the functions from before do. The proof covers this.
 - **What the fast path leaves.** The rounding test fails for less than 1 in 100 arguments in `[-4, 4]`. A
@@ -577,6 +598,13 @@ which is about 1 call in 130 for random arguments.
 - **One division.** With `t = n/d` and `c` the nearest multiple of 1/64, `u = (t - c)/(1 + t c)` needs a
   second division. The code takes `y = (t - c)/(1 + c^2)`, with `1/(1 + c^2)` from the table. For
   `s = c y`, `(1 - s)(1 + s^2)(1 + s^4)` is `(1 - s^8)/(1 + s)`, and `u = y - y s/(1 + s)`.
+- **The bound, by hand.** The pair is within `2^-61.2` of the angle, relative, and the test allows `2^-61.0`: it
+  passes only where `l` is more than 127 parts in 16384 short of half a gap, and half a gap is at least `2^-54` of `h`.
+  The bound adds the largest size of every rounding, so it is far above what happens. It is reached for a
+  ratio next to `1/128`, on the side of the entry `1/64`, where `1 - s` and the divisions of `y` count for
+  about 1 part in 3 each, and the series for as much. The series itself is cut below `2^-73`. The largest error
+  seen is `2^-64.4`, in 1,800 million inputs. All 65 rows and the constants were computed again with
+  integers of 400 bits, with the same bits.
 - **The limits.** `atan` takes the fast path for `2^-27 <= |x| <= 2^60`. In `atan2` the shorter side is at
   least `2^-500`, the longer side is at most `2^500`, and their ratio is at least `2^-60`. All other
   arguments go to the functions as they were.
@@ -666,11 +694,15 @@ square are normal numbers. A shorter side whose square underflows loses less tha
 
 - **The bound and the test.** The root `h + l` is within `2^-65`. The test is `h + l (1 + 129 2^-18) == h`.
   It fails for about 1 pair in 2,000. A root that is a double passes it.
+- **The bound, by hand.** The step's own error is far smaller, `2^-101.8`: the rest of the root and of the squares is at
+  most `2^-50.6` of the sum, its square over 8 is `2^-104.3`, and five roundings of the step make the remainder. So an
+  exact midpoint always fails the test. The largest error seen is `2^-104.8`.
 - **A side of 0.** The other side is the result at once, when it is in the range. The proof covers this.
 - **The last phase does not change.** `hypot_rare` has the text of the function before. It takes the pairs
   that fail the test, the longer sides outside the range, the infinities and the NaNs. It also takes a shorter
-  side of at most `2^-60` of the longer one, because the test would fail there. First it makes the
-  double-double root of the table, and then it calls `accurate::hypot_exact`.
+  side of at most `2^-60` of the longer one: its early return, from before, already settles such a pair, and the
+  longer side is the result. (The test need not fail there: at `(1, 2^-60)` the correction is about `2^-121`.)
+  For the others it first makes the double-double root of the table, and then it calls `accurate::hypot_exact`.
 - **The search always decides.** `accurate::hypot_exact` compares exact numbers (§5), so no pair is left,
   and a midpoint goes to the even double.
 - **The time has a limit.** A call makes at most two double-double roots and one exact search in numbers of
@@ -826,9 +858,15 @@ and through it from CORE-MATH; `docs/06-licence-and-source.md` records the sourc
   within the square of that factor, times `|h|`: below `2^-78` for `k` up to 4,096.
 - **The test** is that of §2, `h + l e == h`, with `e = 1 + 129 2^-18`. It leaves about 1 power in 2,000
   (seen: 1,490 of 3 million).
-- **The limits.** `|n|` is at most 4,096, and `x^|n|` is from `2^-900` to `2^900`. Every step moves away
-  from 1. So a last power in this range shows that no step before it lost bits or overflowed. An `x` outside
-  the range, also 0 and the infinities, goes to the slow path at once.
+- **The bound, by hand.** The pair is not made tidy between the steps, so its low part grows with `|n|`, to `2^-41` of the
+  high part, and its square is left out at each squaring: `2^-82.9` for the largest `|n|`, and `2^-81.4` with the
+  reciprocal. The test allows `2^-64.99`, so an exact midpoint always fails it. The largest error seen is
+  `2^-85.0`.
+- **The limits.** `|n|` is at most 4,096, and `|h|`, the rounded high part of `x^|n|`, is from `2^-900` to
+  `2^900`. The exact power can be just outside: for `x = 0x1.428a2f98d728bp+33` and `n = 27`, `h` is `2^900` and
+  the power is larger by `5.6e-16` of it. This costs no accuracy. Every step moves `|h|` away from 1 or leaves it. So
+  a last `|h|` in this range shows that no step before it lost bits or overflowed. An `x` outside the range,
+  also 0 and the infinities, goes to the slow path at once.
 - **The slow path does not change.** `powi_rare` takes the arguments that the limits or the test leave. It
   has the double-double of before, its test, and then `accurate::powi`: the check for exact powers, 128 bits,
   and then 512.
