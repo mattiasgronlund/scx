@@ -337,6 +337,10 @@ impl Affine {
     #[must_use]
     pub fn axis_lengths(&self) -> [f64; 3] {
         self.axes.map(|a| {
+            let square = a.x * a.x + a.y * a.y + a.z * a.z;
+            if crate::dense::squares_hold(square) {
+                return square.sqrt();
+            }
             // by a power of two, so that no square that counts leaves the range
             let scale = crate::dense::unit_scale(a.x.abs().max(a.y.abs()).max(a.z.abs()));
             let a = a * scale;
