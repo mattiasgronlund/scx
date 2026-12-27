@@ -63,7 +63,7 @@ use scx_nurbs_surface::{About, NurbsSurface, ParamAxis};
 use scx_surface::{NetProof, Surface};
 
 use crate::breaks::{
-    Dir, Extent, Lines, base_v, bracket, crossings, curve_joins, net_lines, surface_breaks,
+    Dir, Extent, Lines, base_v, bracket, crossings, curve_joins, net_lines, surface_breaks, told,
 };
 use crate::closed;
 use crate::error::{MassDefect, MassError, MassRefusal, MassUnsupported};
@@ -851,13 +851,17 @@ fn torn(s: &Surface, dir: Dir, x: Ivl) -> bool {
 
 /// Every patch a box `[u] x [v]` meets, as its part of the box: `[u] x [v]` cut at the lines
 /// across which `s` may not be smooth ([`rough`]). `None` when it meets more than
-/// [`MAX_PATCHES`] or is not finite. Each part is read by its own patch's formula alone
+/// [`MAX_PATCHES`], is not finite, or is too long for its lines to be told ([`long`]). Each part
+/// is read by its own patch's formula alone
 /// ([`Patch::clip`]), as the pin's `partials_over` reads each piece over its own span:
 /// a patch's formula continued over the rest of the box can be unbounded there (a span a
 /// rounding wide, from a quarter arc's parametrisation, has coefficients of its inverse
 /// width's powers).
 fn patches(s: &Surface, u: Ivl, v: Ivl) -> Option<Vec<Patch>> {
     if !(u.is_finite() && v.is_finite()) {
+        return None;
+    }
+    if long(s, Dir::U, (u.lo, u.hi)) || long(s, Dir::V, (v.lo, v.hi)) {
         return None;
     }
     let parts = |dir, x: Ivl| {
@@ -1073,7 +1077,20 @@ fn span_g(n: &NurbsSurface<3>, i: usize, j: usize, flux: Flux) -> Option<Ivl> {
 
 /// Whether a line across which `s` may not be smooth lies strictly inside `x`.
 fn crosses(s: &Surface, dir: Dir, x: Ivl) -> bool {
-    !x.is_finite() || !rough(s, dir, x.lo, x.hi).is_empty()
+    !x.is_finite() || long(s, dir, (x.lo, x.hi)) || !rough(s, dir, x.lo, x.hi).is_empty()
+}
+
+/// Whether the lines of `s` across `dir` in `(lo, hi)` are not all told, the range being too many
+/// periods long or too far out ([`told`]): no reading of it by one patch is one of the surface.
+fn long(s: &Surface, dir: Dir, range: (f64, f64)) -> bool {
+    let axis = match dir {
+        Dir::U => ParamAxis::U,
+        Dir::V => ParamAxis::V,
+    };
+    match patch::copies(s, axis) {
+        ParamDomain::Periodic { period, base, .. } => !told((period, base), range),
+        _ => false,
+    }
 }
 
 /// One loop as the enclosure reads it: its pieces, its uses' strips, its corners' cap

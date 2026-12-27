@@ -70,6 +70,17 @@ pub(crate) enum Lines {
     Inner,
 }
 
+/// Whether the lines of a closed net's copies in `(lo, hi)` are all told, the net's own copy
+/// starting at `base`: a range of too many periods is cut on the net's own knots only, and so is
+/// one so far out that a float cannot count the copies, where a walk over them would not end.
+pub(crate) fn told((period, base): (f64, f64), (lo, hi): (f64, f64)) -> bool {
+    // `2^52`: the walks take a few copies more.
+    const COUNTED: f64 = 4_503_599_627_370_496.0;
+    period > 0.0
+        && (hi - lo) / period < crate::enclose::MAX_PATCHES as f64
+        && (lo - base).abs().max((hi - base).abs()) / period < COUNTED
+}
+
 /// A net's knot lines across `dir` within `(lo, hi)` as `which` says, in order and distinct:
 /// on the net's own knots and, where the net closes along `dir` ([`patch::copies`]), on each
 /// copy a whole period over that meets the range (PF826). A face may lie whole periods off
@@ -81,7 +92,7 @@ pub(crate) enum Lines {
 /// Two copies meet at an end knot, `last` of one a rounding off `first` of the next: it is
 /// taken once, the net's own where it is one of them, and otherwise the copy's nearer the net.
 /// A range over [`MAX_PATCHES`](crate::enclose::MAX_PATCHES) periods long is cut on the net's
-/// own knots only, as the enclosure bounds the patches a cell meets.
+/// own knots only ([`told`]), as the enclosure bounds the patches a cell meets.
 pub(crate) fn net_lines(s: &Surface, dir: Dir, (lo, hi): (f64, f64), which: Lines) -> Vec<f64> {
     let Some(n) = patch::net_of(s) else {
         return Vec::new();
@@ -108,7 +119,7 @@ pub(crate) fn net_lines(s: &Surface, dir: Dir, (lo, hi): (f64, f64), which: Line
     let ParamDomain::Periodic { period, base, .. } = patch::copies(s, axis) else {
         return out;
     };
-    if !(period > 0.0 && (hi - lo) / period < crate::enclose::MAX_PATCHES as f64) {
+    if !told((period, base), (lo, hi)) {
         return out;
     }
     let (m0, m1) = (
