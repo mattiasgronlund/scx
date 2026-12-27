@@ -1,8 +1,8 @@
 // Written for solidcorex. Apache-2.0.
 //! The accurate phase of every `fmath` function: the value recomputed in [`Big`] at 128
 //! bits, then 512 ([`ziv`]), when the double-double result's rounding test fails, and
-//! the exact checks that decide the cases no precision can (`hypot` and `cbrt` midpoints,
-//! `powf`'s exact powers). Each function is `#[cold]`: it runs for about one input in
+//! the exact checks that decide the cases no precision can (`powf`'s exact powers, the
+//! midpoints of `unit2`; `exact_root` has those of `hypot` and `cbrt`). Each function is `#[cold]`: it runs for about one input in
 //! 10^3 to 10^4 (`docs/research/70-fmath-correct-rounding.md`).
 //!
 //! The formulas are chosen so nothing cancels badly: `e^z = 2^k (1 + t)` with `t` from the

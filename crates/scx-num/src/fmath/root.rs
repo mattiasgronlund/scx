@@ -3,14 +3,14 @@
 //!
 //! `hypot` has a fast path of its own ([`diagonal`]). MEASURED 2026-12-26, off the repository:
 //! 19 ns before and 11 ns now for sides from -10 to 10 (wasm32: 30 ns and 16 ns), on a Ryzen 9
-//! 3900X. Where the fast path gives no result, `hypot` is slower than before: 1 to 5 ns for a NaN,
-//! an infinity, two zeros, or sizes that are far apart, very large or very small, and 10 ns where
-//! the rounding test fails. The slowest call seen takes 0.7 µs, as before (research note 70,
-//! section 4.5).
+//! 3900X.
 //!
 //! `cbrt` has a fast path of its own also ([`cube_root`]). Measured in the same way, from -10 to
-//! 10: 15 ns before and 13 ns now (wasm32: 26 ns and 17 ns). The slowest call seen takes 0.4 µs,
-//! as before (research note 70, section 4.5).
+//! 10: 15 ns before and 13 ns now (wasm32: 26 ns and 17 ns).
+//!
+//! Where a fast path gives no result, the exact search of [`exact_root`] decides, for 1 argument
+//! in 2,000. Such a call takes 37 to 44 ns (wasm32: about 82 ns). Research note 70, section 4.5,
+//! has all the times.
 
 use super::dd;
 use super::{accurate, exact_root};
