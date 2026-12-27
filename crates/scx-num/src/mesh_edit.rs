@@ -3,7 +3,8 @@
 // 08ddd4cd09, #8877), which has no upstream.
 // Changes: the placement is scx's [`Affine`]: the pin's row `m[axis]` (the image of an axis)
 // is the affine's axis image, and its column `m[0..3][axis]` is the `axis` coordinate of
-// each axis image.
+// each axis image. `crossing` refuses each point not finite (the pin only a result not
+// finite), and holds where a difference of coordinates overflows.
 //! Point operations for editing and importing the polygon cages of Forms: a weighted shape
 //! move, a placement's winding and units, and the snap, crossing and mirror of a coordinate
 //! plane.
@@ -53,14 +54,22 @@ pub fn snap_to_plane(mut point: [f64; 3], axis: usize, tolerance: f64) -> [f64; 
 
 /// Where the segment from `a` to `b` crosses the coordinate plane `axis = 0` (the parameter
 /// clamped to the segment, the `axis` coordinate exactly zero); `None` for an axis out of
-/// range or a point not finite.
+/// range, a point not finite, or a segment in the plane.
 #[must_use]
 pub fn crossing(a: [f64; 3], b: [f64; 3], axis: usize) -> Option<[f64; 3]> {
+    if !a.iter().chain(&b).all(|x| x.is_finite()) {
+        return None;
+    }
+    // where a difference overflows, the crossing of the segment at half its size, doubled
+    let far = a.iter().zip(&b).any(|(a, b)| !(b - a).is_finite());
+    let size = if far { 0.5 } else { 1.0 };
+    let (a, b) = (a.map(|x| x * size), b.map(|x| x * size));
     let (&da, &db) = a.get(axis).zip(b.get(axis))?;
     let t = (da / (da - db)).clamp(0.0, 1.0);
     let [ax, ay, az] = a;
     let [bx, by, bz] = b;
-    let mut point = [ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t];
+    let point = [ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t];
+    let mut point = point.map(|x| x / size);
     *point.get_mut(axis)? = 0.0;
     point.iter().all(|p| p.is_finite()).then_some(point)
 }
@@ -144,6 +153,33 @@ mod tests {
             crossing([-1.0, 2.0, 3.0], [3.0, 6.0, 3.0], 0),
             Some([0.0, 3.0, 3.0])
         );
+    }
+
+    /// A point not finite has no crossing, and finite points far apart have theirs.
+    #[test]
+    fn a_crossing_holds_for_each_pair_of_finite_points() {
+        let a = [1.0, 2.0, 3.0];
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            for axis in 0..3 {
+                for place in 0..3 {
+                    let mut b = [-1.0, 6.0, -3.0];
+                    b[place] = bad;
+                    assert_eq!(crossing(a, b, axis), None, "{b:?} {axis}");
+                    assert_eq!(crossing(b, a, axis), None, "{b:?} {axis}");
+                }
+            }
+        }
+        // the difference overflows along the axis, then beside it
+        assert_eq!(
+            crossing([-1e308, 2.0, 3.0], [1e308, 6.0, 3.0], 0),
+            Some([0.0, 4.0, 3.0])
+        );
+        assert_eq!(
+            crossing([-1.0, -1e308, 3.0], [1.0, 1e308, 3.0], 0),
+            Some([0.0, 0.0, 3.0])
+        );
+        // a segment in the plane has no one crossing
+        assert_eq!(crossing([0.0, 2.0, 3.0], [0.0, 6.0, 3.0], 0), None);
     }
 
     #[test]
