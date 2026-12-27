@@ -273,6 +273,7 @@ const TINY: f64 = 7.450580596923828e-9; // 2^-27
 
 /// `sin(x)`, where the rounding test of `wave::sin` fails, and for the arguments that it does
 /// not take.
+#[cold]
 #[inline(never)]
 pub(super) fn sin_rare(x: f64) -> f64 {
     match sin_if(x) {
@@ -295,6 +296,7 @@ fn sin_if(x: f64) -> Option<f64> {
 }
 
 /// `cos(x)`, as `sin(x + pi/2)`, like [`sin_rare`].
+#[cold]
 #[inline(never)]
 pub(super) fn cos_rare(x: f64) -> f64 {
     match cos_if(x) {
@@ -374,6 +376,7 @@ pub(super) fn fast_cos(y: (f64, f64)) -> (f64, f64) {
 }
 
 /// `(sin x, cos x)`, like [`sin_rare`].
+#[cold]
 #[inline(never)]
 pub(super) fn sin_cos_rare(x: f64) -> (f64, f64) {
     let (sin, cos) = sin_cos_if(x);
@@ -407,6 +410,7 @@ fn sin_cos_if(x: f64) -> (Option<f64>, Option<f64>) {
 }
 
 /// `tan(x)`, for the same arguments as [`sin_rare`].
+#[cold]
 #[inline(never)]
 pub(super) fn tan_rare(x: f64) -> f64 {
     match tan_if(x) {
