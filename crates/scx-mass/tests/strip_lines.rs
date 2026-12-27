@@ -20,12 +20,16 @@ use scx_curve::Curve2;
 use scx_mass::{Settle, Sign, enclose_volume, volume_sign};
 use scx_num::budget::{Budget, Stop};
 use scx_num::extent1d::Extent1d;
+use scx_num::extent2d::Extent2d;
+use scx_num::frame::Frame;
 use scx_num::math::Affine;
+use scx_num::units::Length;
 use scx_num::vector2d::Point2;
 use scx_num::vector3d::{Point3, Vec3};
 use scx_nurbs::{KnotVector, NurbsCurve};
 use scx_nurbs_surface::{Net, NurbsSurface, ParamAxis};
 use scx_surface::Surface;
+use scx_testkit::bodies::made::cylinder;
 use scx_testkit::bodies::{Kind, generate};
 use std::sync::Arc;
 
@@ -39,6 +43,9 @@ struct Body {
     /// The trim of the edge `x = 0`: `(part of the edge, u - u0)`, a polyline.
     trim: Vec<(f64, f64)>,
     both: bool,
+    /// The net closed along `v` too: from the face's middle up, back over all of it, and up again
+    /// to this much short of the middle.
+    fold: Option<f64>,
     /// How far the body leans along `x` per unit of `y`, its net and trims with it.
     lean: f64,
 }
@@ -91,22 +98,35 @@ impl Body {
             // `v` along `+y` or `-y`, so that the net's normal is the plane's.
             let q = n.z.signum();
             let vs = if q > 0.0 { [0.0, l] } else { [-l, 0.0] };
+            // The lines in `v`, and the `v` of the face at each.
+            let (kv, on) = match self.fold {
+                Some(g) => {
+                    let mid = vs[0] + l / 2.0;
+                    let lines = vec![mid, vs[1], vs[1] + l, vs[1] + 1.5 * l];
+                    (lines, vec![mid, vs[1], vs[0], mid - g])
+                }
+                None => (vs.to_vec(), vs.to_vec()),
+            };
             let pts = (self.rows.iter())
                 .flat_map(|&[_, x, dz]| {
-                    (vs.iter()).map(move |v| [x + self.lean * (q * v), q * v, z + dz])
+                    (on.iter()).map(move |v| [x + self.lean * (q * v), q * v, z + dz])
                 })
                 .collect();
             let us: Vec<f64> = self.rows.iter().map(|r| r[0]).collect();
             let ku = [&us[..1], &us[..], &us[us.len() - 1..]].concat();
+            let ends = [kv[0], kv[kv.len() - 1]];
             let mut net = NurbsSurface::new(
                 KnotVector::new(1, ku).unwrap(),
-                KnotVector::new(1, vec![vs[0], vs[0], vs[1], vs[1]]).unwrap(),
-                Net::new(us.len(), 2, pts).unwrap(),
+                KnotVector::new(1, [&ends[..1], &kv, &ends[1..]].concat()).unwrap(),
+                Net::new(us.len(), kv.len(), pts).unwrap(),
                 None,
             )
             .unwrap();
             if self.closed {
                 net = net.with_period(ParamAxis::U).unwrap();
+            }
+            if self.fold.is_some() {
+                net = net.with_period(ParamAxis::V).unwrap();
             }
             let r = d.face_mut(f.id()).unwrap();
             r.surface = Surface::Nurbs(Arc::new(net));
@@ -176,6 +196,7 @@ fn past_a_line(size: [f64; 3], step: f64, both: bool) -> Body {
         u0: 0.0,
         trim: spikes(e),
         both,
+        fold: None,
         lean: 0.0,
     }
 }
@@ -198,6 +219,7 @@ fn past_a_cut(d: f64, step: f64, copy: f64) -> Body {
         u0: p + copy * p,
         trim: spikes(d),
         both: false,
+        fold: None,
         lean: 0.0,
     }
 }
@@ -226,6 +248,153 @@ fn a_trim_past_a_closed_net_s_cut_holds_its_volume() {
 fn a_range_across_the_cut_is_read_on_the_copy_it_is_asked_on() {
     past_a_cut(1e-5, 1.0, 0.0).holds(1e-2);
     past_a_cut(5e-9, 5e-6, -1.0).holds(1e-7);
+}
+
+const BOX: [f64; 3] = [4.0, 5.0, 6.0];
+
+/// A net round the box whose end rows are `g` apart, its cut in the middle of the top.
+fn slit_inside(g: f64) -> Body {
+    let [w, _, t] = BOX;
+    let p = 2.0 * (w + t);
+    Body {
+        size: BOX,
+        rows: vec![
+            [0.0, -w / 2.0, 0.0],
+            [w / 2.0, 0.0, 0.0],
+            [w / 2.0 + t, 0.0, -t],
+            [w / 2.0 + t + w, -w, -t],
+            [p - w / 2.0, -w, 0.0],
+            [p, -w / 2.0 - g, 0.0],
+        ],
+        closed: true,
+        u0: p + w / 2.0,
+        trim: vec![(0.0, 0.0), (1.0, 0.0)],
+        both: false,
+        fold: None,
+        lean: 0.0,
+    }
+}
+
+/// The same with the cut on the edge `x = 0`, where the first row is: the top ends on the last one.
+fn slit_on_the_edge(g: f64, u0: f64) -> Body {
+    let [w, _, t] = BOX;
+    let p = 2.0 * (w + t);
+    Body {
+        rows: vec![
+            [0.0, 0.0, 0.0],
+            [t, 0.0, -t],
+            [t + w, -w, -t],
+            [2.0 * t + w, -w, 0.0],
+            [p, -g, 0.0],
+        ],
+        u0: u0 * p,
+        ..slit_inside(g)
+    }
+}
+
+/// Case 2: a net is taken as closed whose end rows are 5e-9 apart, and that slit lay in the face
+/// and was counted nowhere.
+#[test]
+fn the_slit_of_a_closed_net_is_in_its_volume_s_enclosure() {
+    let body = slit_inside(5e-9);
+    body.holds(1e-6);
+    // Asked narrower than the slit's own bound, it stops there, in few cells.
+    let v = enclose_volume(&body.build(), 1e-10, &mut Budget::unlimited(), &Stop::new()).unwrap();
+    assert!(v.lo <= 120.0 && 120.0 <= v.hi, "{v:?}");
+    assert!(v.settle == Settle::Floor && v.cells < 1000, "{v:?}");
+}
+
+/// Case 2 on an edge: the face is all on one side of the cut, so no slit is in it, but its trim
+/// could be read on the cut's other side. Read on the face's side, it costs no width, no cells.
+#[test]
+fn a_face_on_one_side_of_a_slit_keeps_its_width() {
+    for u0 in [1.0, 2.0] {
+        for g in [0.0, 5e-9] {
+            let body = slit_on_the_edge(g, u0);
+            body.holds(1e-10);
+            let b = body.build();
+            let v = enclose_volume(&b, 1e-10, &mut Budget::unlimited(), &Stop::new()).unwrap();
+            assert!(v.cells < 100, "{v:?}");
+        }
+    }
+}
+
+/// Case 2 on an ordinary body: a cylinder whose wall is a closed net, its seam an edge on the cut,
+/// the net's last row 5e-9 short of it. The seam's trim at the net's end was read on its start.
+#[test]
+fn a_wall_whose_seam_is_on_a_slit_keeps_its_width() {
+    let (doc, (r, h, g)) = (Document::default(), (2.0, 5.0, 5e-9));
+    let frame = Frame::from_axes(Point3::ORIGIN, Vec3::Z, Vec3::X).unwrap();
+    let made = cylinder(&frame, Length::from_mm(r), Length::from_mm(h), &doc).unwrap();
+    let wall = made.body.face(made.faces.wall).unwrap().surface().clone();
+    let turn = wall.domain().u.period().unwrap();
+    let Surface::Cylinder(c) = wall else {
+        panic!("a cylinder's wall is a cylinder")
+    };
+    let net = c.to_nurbs(&Extent2d::from_bounds(0.0, 0.0, turn, h).unwrap());
+    let net = net.unwrap();
+    let (rows, cols) = (net.points().nrows(), net.points().ncols());
+    let at = |i: usize, j: usize| match (*net.points().get(i, j).unwrap(), i) {
+        ([x, ..], 0) => [x, 0.0, r],
+        ([x, ..], i) if i + 1 == rows => [x, g, r],
+        (p, _) => p,
+    };
+    let places = || (0..rows).flat_map(|i| (0..cols).map(move |j| (i, j)));
+    let points = places().map(|(i, j)| at(i, j)).collect();
+    let weights = places().map(|(i, j)| *net.weights().unwrap().get(i, j).unwrap());
+    let wall = NurbsSurface::new(
+        net.knot_vector(ParamAxis::U).clone(),
+        net.knot_vector(ParamAxis::V).clone(),
+        Net::new(rows, cols, points).unwrap(),
+        Some(Net::new(rows, cols, weights.collect()).unwrap()),
+    );
+    let wall = wall.unwrap().with_period(ParamAxis::U).unwrap();
+    let mut d = made.body.into_draft();
+    d.face_mut(made.faces.wall).unwrap().surface = Surface::Nurbs(Arc::new(wall));
+    let b = d.finish(&doc).unwrap().0;
+    // Moving the last point of a quarter arc back by `g` along its tangent adds `(1 - pi / 4) r g`
+    // to its sector, to the first order.
+    let pi = std::f64::consts::PI;
+    let exact = (pi * r * r + (1.0 - pi / 4.0) * r * g) * h;
+    let v = enclose_volume(&b, 1e-9, &mut Budget::unlimited(), &Stop::new()).unwrap();
+    assert!(v.lo <= exact && exact <= v.hi, "{v:?} misses {exact}");
+    assert!(v.settle == Settle::Reached && v.cells < 300, "{v:?}");
+}
+
+/// Case 2 with a trim that runs to and fro over the cut by a rounding: the slit is in the face.
+#[test]
+fn a_trim_that_wavers_over_a_slit_holds_its_volume() {
+    let body = Body {
+        trim: spikes(40.0 * f64::EPSILON),
+        ..slit_on_the_edge(5e-9, 1.0)
+    };
+    body.holds(1e-6);
+}
+
+/// Case 2 with a net closed both ways and folded flat, so that its two cuts cross in the face:
+/// open by 5e-9 each, both slits count; shut, the cells that end on a cut are read by one formula.
+#[test]
+fn two_cuts_that_cross_in_a_face_hold_its_volume_in_few_cells() {
+    let w = BOX[0];
+    for (g, asks) in [(5e-9, [1e-4, 1e-6]), (0.0, [1e-6, 1e-10])] {
+        let body = Body {
+            rows: vec![
+                [0.0, -w / 2.0, 0.0],
+                [w / 2.0, 0.0, 0.0],
+                [1.5 * w, -w, 0.0],
+                [2.0 * w, -w / 2.0 - g, 0.0],
+            ],
+            u0: 2.5 * w,
+            fold: Some(g),
+            ..slit_inside(g)
+        };
+        let b = body.build();
+        for ask in asks {
+            body.holds(ask);
+            let v = enclose_volume(&b, ask, &mut Budget::unlimited(), &Stop::new()).unwrap();
+            assert!(v.cells < 200, "{v:?}");
+        }
+    }
 }
 
 /// A face trimmed along its own crease, which leans: `u` does not move there, so the cells between

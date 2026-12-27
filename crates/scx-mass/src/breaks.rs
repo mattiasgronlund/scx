@@ -150,6 +150,25 @@ pub(crate) fn net_lines(s: &Surface, dir: Dir, (lo, hi): (f64, f64), which: Line
     out
 }
 
+/// How many cuts of `s` across `dir` lie strictly inside `(lo, hi)`: none where it does not close,
+/// and no count (infinite) over more than [`MAX_PATCHES`](crate::enclose::MAX_PATCHES) periods.
+pub(crate) fn cuts(s: &Surface, dir: Dir, (lo, hi): (f64, f64)) -> f64 {
+    let axis = match dir {
+        Dir::U => ParamAxis::U,
+        Dir::V => ParamAxis::V,
+    };
+    let last = patch::net_of(s).map(|n| n.knot_vector(axis).ends().1);
+    let (ParamDomain::Periodic { period, base, .. }, Some(last)) = (patch::copies(s, axis), last)
+    else {
+        return 0.0;
+    };
+    if (hi - lo) / period < crate::enclose::MAX_PATCHES as f64 {
+        cuts_within(period, [base, last], (lo, hi)).len() as f64
+    } else {
+        f64::INFINITY
+    }
+}
+
 /// The cuts of a closed direction ([`patch::copy_start`]) strictly inside `(lo, hi)`, in order,
 /// however little it runs past them.
 ///
