@@ -241,6 +241,28 @@ fn a_short_span_of_a_quadratic_is_held() {
     }
 }
 
+/// Corners of the edge alone: it steps off its line and back, and one pcurve or none goes with
+/// it. The strips hold what lies between, though no column ends at the corners. Read as smooth
+/// they held nothing there, and the enclosure was off by the step's area times the height.
+#[test]
+fn corners_of_an_edge_alone_are_held() {
+    let straight = Along::new(1, UNIT, &[], &[0.0, 1.0]);
+    for step in [1e-9, 1e-6, 5e-5] {
+        let mut edge = Along::new(1, UNIT, &[0.1, 0.12, 0.14], &[0.0, 0.1, 0.12, 0.14, 1.0]);
+        edge.at[2].1 = step;
+        for flat in [&straight, &edge] {
+            let b = splined(&edge, flat, &straight);
+            holds(&b, &format!("{step:e}, {} knots", flat.knots.len()));
+        }
+    }
+    // The same on two spans a few floats long, which the pcurves have too.
+    let knots = [0.4, up(0.4, 5), up(0.4, 10)];
+    let side = Along::new(1, UNIT, &knots, &[0.0, 0.1, 0.5, 0.9, 1.0]);
+    let mut edge = side.clone();
+    edge.at[2].1 = 5e-5;
+    holds(&splined(&edge, &edge, &side), "short spans");
+}
+
 /// The sign's coarse columns over such a span are laid as span cells when they refine.
 #[test]
 fn a_body_with_short_spans_has_a_positive_sign() {

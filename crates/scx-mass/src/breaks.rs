@@ -5,8 +5,8 @@
 //! kink; a missed split costs only bisections, never accuracy. A trim's own quick turn beside a
 //! pole lies on no line: [`crate::kronrod::Travel`] finds it.
 
-use scx_curve::Curve2;
 use scx_curve::arcs::Arcs;
+use scx_curve::{Curve, Curve2};
 use std::cmp::Ordering;
 
 use scx_num::domain::ParamDomain;
@@ -246,6 +246,14 @@ pub(crate) fn curve_joins(c: &Curve2, lo: f64, hi: f64) -> Vec<(f64, usize)> {
         Curve2::OnChart(o) => o
             .knots()
             .map_or_else(Vec::new, |(knots, degree)| joins(&knots, degree, lo, hi)),
+        _ => Vec::new(),
+    }
+}
+
+/// [`curve_joins`] of an edge's curve.
+pub(crate) fn edge_joins(c: &Curve, lo: f64, hi: f64) -> Vec<(f64, usize)> {
+    match c {
+        Curve::Nurbs(n) => joins(n.knots(), n.degree(), lo, hi),
         _ => Vec::new(),
     }
 }

@@ -63,7 +63,8 @@ use scx_nurbs_surface::{About, NurbsSurface, ParamAxis};
 use scx_surface::{NetProof, Surface};
 
 use crate::breaks::{
-    Dir, Extent, Lines, base_v, bracket, crossings, curve_joins, net_lines, surface_breaks,
+    Dir, Extent, Lines, base_v, bracket, crossings, curve_joins, edge_joins, net_lines,
+    surface_breaks,
 };
 use crate::closed;
 use crate::error::{MassDefect, MassError, MassRefusal, MassUnsupported};
@@ -461,7 +462,7 @@ struct FaceData<'a> {
     base: f64,
     pieces: Vec<Piece<'a>>,
     strips: Vec<Strip<'a>>,
-    /// Each piece's joins, and each strip's.
+    /// Each piece's joins, and each strip's ([`strip_joins`]).
     piece_joins: Vec<Joins>,
     strip_joins: Vec<Joins>,
     /// Each piece's proved brackets about its crossings of the break lines.
@@ -2995,7 +2996,11 @@ fn build<'a, 'm>(
             f.piece_brackets = piece_ends.iter().map(|(_, _, b)| b.clone()).collect();
             // Also where every join is asked for: `merge_close` may have dropped one.
             f.piece_joins = piece_ends.into_iter().map(|(_, j, _)| j).collect();
-            f.strip_joins = strip_ends.into_iter().map(|(_, j, _)| j).collect();
+            f.strip_joins = strip_ends
+                .into_iter()
+                .zip(&f.strips)
+                .map(|((_, j, _), st)| strip_joins(j, st))
+                .collect();
             (columns, strips, strip_of_piece(&f.pieces, &f.strips))
         };
         // Each use's strip has its piece's pcurve and columns: its cell over a column is
@@ -3347,6 +3352,18 @@ fn on_lines(samples: &[(f64, f64)], lines: &[f64]) -> Vec<f64> {
 /// A piece's column ends, and apart its own joins (its trim's knots, see [`curve_joins`])
 /// and the proved brackets about its crossings of the break lines (sorted by `at`).
 type ColumnEnds = (Vec<f64>, Joins, Vec<Bracket>);
+
+/// A strip's joins: its pcurve's (`joins`), and its edge's where the strip's Taylor form fails.
+/// No column ends at a join of the edge alone, so a strip's cell can have it inside.
+fn strip_joins(mut joins: Joins, st: &Strip<'_>) -> Joins {
+    if let Target::Curve(c) = st.edge {
+        let edge = edge_joins(c, st.lo, st.hi);
+        joins.extend(edge.into_iter().filter(|j| j.1 < STRIP_ORDER));
+        joins.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        joins.dedup_by(|b, a| a.0 == b.0);
+    }
+    joins
+}
 
 /// A piece's columns: split at its own breaks and where it crosses a break line.
 #[cfg(test)]
