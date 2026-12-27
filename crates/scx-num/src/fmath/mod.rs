@@ -21,9 +21,10 @@
 //! the halfway points (`hypot`, `cbrt`, `powf`, `powi`) and rounds those exactly. On the
 //! inputs below the multi-precision path ran for under 0.04% of calls, the tighter
 //! double-double for under 2%.
-//! `cos`, `acos` and `cbrt` keep a plain-double fast path ahead of the double-double,
-//! tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
+//! `cos`, `acos`, `atan`, `atan2` and `cbrt` keep a plain-double fast path ahead of the
+//! double-double, tested the same way. `docs/research/70-fmath-correct-rounding.md` holds the design
 //! and each bound's proof.
+//! `hypot` keeps a shorter double-double root ahead of its double-double one, tested the same way.
 //!
 //! Depends on nothing in the crate but [`crate::eft`], so the two can move to a crate of
 //! their own.
@@ -117,6 +118,10 @@
 //! [`f64::NAN`], whatever NaN came in.
 
 mod accurate;
+mod angle;
+// Generated, as `tables`.
+#[rustfmt::skip]
+mod atan_table;
 mod big;
 pub(crate) mod dd;
 mod degrees;
@@ -127,6 +132,7 @@ mod fast_check;
 mod gamma;
 mod hyper;
 mod inverse;
+mod ln_table;
 mod log;
 mod pow;
 mod root;
@@ -137,6 +143,7 @@ mod trig;
 mod wave;
 #[rustfmt::skip]
 mod wave_table;
+mod whole_power;
 
 /// `e^x`.
 #[inline]
@@ -304,14 +311,14 @@ pub fn acos(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn atan(x: f64) -> f64 {
-    inverse::atan(x)
+    angle::atan(x)
 }
 
 /// The angle of the point `(x, y)`, in `[-pi, pi]`.
 #[inline]
 #[must_use]
 pub fn atan2(y: f64, x: f64) -> f64 {
-    inverse::atan2(y, x)
+    angle::atan2(y, x)
 }
 
 /// The hyperbolic sine.
@@ -390,7 +397,7 @@ pub fn cbrt(x: f64) -> f64 {
 #[inline]
 #[must_use]
 pub fn powi(x: f64, n: i32) -> f64 {
-    pow::powi(x, n)
+    whole_power::powi(x, n)
 }
 
 /// `x^y`.
