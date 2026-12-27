@@ -473,13 +473,16 @@ impl Frame {
         let x = ax * (self.x.length_any_order() / ax.length_any_order());
         let z = az * (sense.sign() * self.z.length_any_order() / az.length_any_order());
         let tol = IMAGE_SQUARE;
+        // An infinite length would let any z pass for square to `A y`.
+        let across = ay.length();
         let fits = origin.is_finite()
             && x.is_finite()
             && z.is_finite()
             && (x.length_squared() - 1.0).abs() <= tol
             && (z.length_squared() - 1.0).abs() <= tol
             && x.dot(z).abs() <= tol
-            && ay.dot(z).abs() <= tol * ay.length();
+            && across.is_finite()
+            && ay.dot(z).abs() <= tol * across;
         fits.then_some(Self {
             origin,
             x: UnitVec3::kept(x),
@@ -1017,6 +1020,18 @@ mod tests {
         for k in FAR_SCALES.into_iter().chain([9e-7, 1.0]) {
             for (z, expected) in [(Vec3::Z, Sense::Forward), (-Vec3::Z, Sense::Reversed)] {
                 let a = scaled_columns(Vec3::X, Vec3::Y, Vec3::X + z, k);
+                assert_eq!(Frame::WORLD.transformed(&a), Some((Frame::WORLD, expected)));
+            }
+        }
+    }
+
+    /// The square of the length of the image of y overflows here, and z is not square to it.
+    #[test]
+    fn a_very_long_image_of_y_keeps_z_the_normal() {
+        for (k, long) in [(1e153, 2e154), (1e150, 1e155), (1e150, 1e153), (1.0, 1e5)] {
+            for (sign, expected) in [(1.0, Sense::Forward), (-1.0, Sense::Reversed)] {
+                let z = Vec3::new(0.0, 0.6 * k, sign * 0.8 * k);
+                let a = Affine::from_axes(Vec3::X * k, Vec3::Y * long, z, Point3::ORIGIN);
                 assert_eq!(Frame::WORLD.transformed(&a), Some((Frame::WORLD, expected)));
             }
         }
