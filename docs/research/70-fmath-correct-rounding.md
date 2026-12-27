@@ -717,10 +717,10 @@ Now they do this:
 
 **What is proved.** For each argument, `hypot(x, y)` and `cbrt(x)` are the double nearest to the root, ties to
 even. The proof is in Rattle (<https://github.com/anthropics/rattle>), about the text here:
-<https://github.com/mattiasgronlund/scx-profs>, tag `roots-3`, folder `proofs/fmath_root`. It covers all of `cbrt`,
+<https://github.com/mattiasgronlund/scx-profs>, tag `slow-1`, folder `proofs/fmath_root`. It covers all of `cbrt`,
 `hypot` and `exact_root`, on the targets where `two_prod_err` is a `mul_add` (x86-64, aarch64). For wasm32, which
-uses `two_prod_split`, tests cover this link. `python3 proofs/compare.py --part cbrt --scx SCX` compares the two
-texts in a checkout of that tag.
+uses `two_prod_split`, tests cover this link. `python3 proofs/compare.py --part slow-roots --scx SCX` compares the
+two texts in a checkout of that tag.
 
 **Time.** MEASURED 2026-12-27 on a Ryzen 9 3900X, one core pinned, in ns for a call, before and after. The time
 before is of `hypot` with its fast path and of `cbrt` without one:
