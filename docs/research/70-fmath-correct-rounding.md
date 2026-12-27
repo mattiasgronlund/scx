@@ -52,8 +52,9 @@ The tests, in `dd.rs`:
   result is subnormal, it tries the ball of the scaled ends (`#[cold]`). It is
   `#[inline(always)]`, which saved 7 instructions on `powf`.
 
-Every radius is at least twice the proven bound, so the tests' own roundings (under `2^-107`
-relative) sit inside the margin. A passing test keeps the double the phase computed. Where the old
+Every radius is larger than the proven bound by more than the tests' own roundings (under `2^-107`
+relative). Most radii are about twice the bound; §4 names those with a smaller margin. The proof
+(§4.0) has each margin. A passing test keeps the double the phase computed. Where the old
 code was already correct, the bits are the same; no pinned hash changed (§7).
 
 ## 3. Determinism
@@ -67,7 +68,7 @@ golden hashes (`fmath_pin`, `xplat_pin`) pass unchanged on x86_64, and under was
 ## 4. Bounds
 
 "Bound" is the proven error of the phase against the true value. "Radius" is what the test
-receives (twice the bound, or more). "Seen" is the largest error a probe measured against
+receives (about twice the bound, if the text does not say otherwise). "Seen" is the largest error a probe measured against
 `scx_testkit::mp` on random and worst-case inputs, where one was run. All values are relative
 unless marked absolute.
 
@@ -89,8 +90,9 @@ The results have the same bits as before.
 - **Time.** MEASURED 2026-12-27 on a Ryzen 9 3900X, one core pinned. On the vendored worst cases, a call takes 14 to
   27% less time than before on x86-64 and 15 to 41% less on wasm32, for each function that has these paths. The
   slowest set is `acos`: 18.8 to 14.3 µs on x86-64 and 69.6 to 55.0 µs on wasm32.
-- **How to run it again.** In a checkout of that tag, `python3 proofs/compare.py --scx SCX` compares the two texts;
-  it needs only Python. `proofs/check.sh RATTLE` checks the proofs.
+- **How to run it again.** In a checkout of that tag, `python3 proofs/compare.py --part slow-last --scx SCX` compares
+  the two texts; it needs only Python. The parts `slow-log`, `slow-exp`, `slow-trig` and `slow-inverse` compare the
+  other slow paths. `proofs/check.sh RATTLE` checks the proofs.
 
 ### 4.1 `exp`, `exp2`, `sinh`, `cosh`, `tanh`
 
@@ -745,10 +747,10 @@ Now they do this:
 
 **What is proved.** For each argument, `hypot(x, y)` and `cbrt(x)` are the double nearest to the root, ties to
 even. The proof is in Rattle (<https://github.com/anthropics/rattle>), about the text here:
-<https://github.com/mattiasgronlund/scx-profs>, tag `roots-3`, folder `proofs/fmath_root`. It covers all of `cbrt`,
+<https://github.com/mattiasgronlund/scx-profs>, tag `slow-1`, folder `proofs/fmath_root`. It covers all of `cbrt`,
 `hypot` and `exact_root`, on the targets where `two_prod_err` is a `mul_add` (x86-64, aarch64). For wasm32, which
-uses `two_prod_split`, tests cover this link. `python3 proofs/compare.py --part cbrt --scx SCX` compares the two
-texts in a checkout of that tag.
+uses `two_prod_split`, tests cover this link. `python3 proofs/compare.py --part slow-roots --scx SCX` compares the
+two texts in a checkout of that tag.
 
 **Time.** MEASURED 2026-12-27 on a Ryzen 9 3900X, one core pinned, in ns for a call, before and after. The time
 before is of `hypot` with its fast path and of `cbrt` without one:
