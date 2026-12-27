@@ -17,14 +17,16 @@ use std::sync::Arc;
 use scx_brep::op::Scratch;
 use scx_brep::record::{EdgeShape, UseGeom};
 use scx_brep::{Brep, Document, Draft, EdgeId};
-use scx_curve::{Curve, Curve2};
+use scx_curve::{Chart, ChartKind, Curve, Curve2, OnChart, ParamShift, shifted_nurbs};
 use scx_mass::{Settle, Sign, enclose_volume, volume_sign};
 use scx_num::budget::{Budget, Stop};
 use scx_num::extent1d::Extent1d;
+use scx_num::frame::Sense;
 use scx_num::math::Affine;
 use scx_num::vector2d::Point2;
 use scx_num::vector3d::{Point3, Vec3};
 use scx_nurbs::{KnotVector, NurbsCurve};
+use scx_surface::Surface;
 use scx_testkit::bodies::{Kind, generate};
 
 /// The box's volume.
@@ -285,6 +287,73 @@ fn an_edge_of_many_spans_takes_few_cells() {
     holds(&b, "200 spans");
     let v = enclose_volume(&b, 1e-9, &mut Budget::unlimited(), &Stop::new()).unwrap();
     assert!(v.cells <= 60, "{v:?}");
+}
+
+/// The box with each edge along `x` a polyline of one inner knot at `d`, a quarter of the way,
+/// moved by `shift`, and its pcurves that polyline through the planes' charts, moved too: what
+/// an edge put on another parameter has.
+fn on_charts(d: f64, shift: ParamShift) -> Brep {
+    let (plain, mut b) = (finish(block()), block());
+    let unit = Extent1d::new(0.0, 1.0).unwrap();
+    let on = shift.extent(unit).unwrap();
+    let along = |id: EdgeId| {
+        let e = plain.edges().find(|e| e.id() == id).unwrap();
+        let EdgeShape::Curve { curve, interval } = e.shape() else {
+            panic!("a box's edge is a curve");
+        };
+        let (p, q) = (curve.point(interval.min()), curve.point(interval.max()));
+        let k = KnotVector::new(1, vec![0.0, 0.0, d, 1.0, 1.0]).unwrap();
+        let points = [p, p + (q - p) * 0.25, q].map(|p| [p.x, p.y, p.z]);
+        ((p.x - q.x).abs() > 1.0).then(|| NurbsCurve::new(k, points.to_vec(), None).unwrap())
+    };
+    for e in plain.edges() {
+        if let Some(c) = along(e.id()) {
+            b.edge_mut(e.id()).unwrap().shape = EdgeShape::Curve {
+                curve: Curve::Nurbs(Arc::new(shifted_nurbs(&c, shift).unwrap())),
+                interval: on,
+            };
+        }
+    }
+    for f in plain.faces() {
+        let Surface::Plane(p) = f.surface() else {
+            panic!("a box's face is a plane");
+        };
+        let chart = Chart::new(*p.frame(), Sense::Forward, ChartKind::Plane).unwrap();
+        let rec = b.face_mut(f.id()).unwrap();
+        for (lp, rl) in f.loops().zip(&mut rec.loops) {
+            for (u, ru) in lp.uses().zip(&mut rl.uses) {
+                let Some(c) = along(u.edge().id()) else {
+                    continue;
+                };
+                let c = Curve::Nurbs(Arc::new(c));
+                let ends = [0.0, 1.0].map(|t| chart.inverse(c.point(t)));
+                let c = OnChart::new(c, chart, unit, ends).unwrap();
+                ru.geom = UseGeom::Pcurve {
+                    curve: Curve2::OnChart(Arc::new(c.reparametrized(shift).unwrap())),
+                    interval: on,
+                };
+            }
+        }
+    }
+    finish(b)
+}
+
+/// The corner of a moved pcurve lies between two floats, and the part of a short span that is
+/// a rounding long is no rounding of the edge. Width 1e-9 is out of reach there: it was
+/// reached off the volume, by 7.5e-7 for the first body and 6.2e-7 for the second.
+#[test]
+fn a_corner_between_two_floats_is_held() {
+    for (d, by, wide) in [(1.03e-9, 0.37, 1e-4), (1.03e-6, 1e3, 1e-4)] {
+        let b = on_charts(d, ParamShift::try_affine(by, 1.0).unwrap());
+        let v = enclose_volume(&b, wide, &mut Budget::new(1_000_000), &Stop::new()).unwrap();
+        assert!(v.holds(TRUTH) && v.settle == Settle::Reached, "{v:?}");
+        if let Ok(v) = enclose_volume(&b, 1e-9, &mut Budget::new(100_000), &Stop::new()) {
+            assert!(v.holds(TRUTH), "{v:?}");
+        }
+    }
+    // No short span: as narrow as at the edge's own parameter.
+    let b = on_charts(0.3, ParamShift::try_affine(0.37, 0.3).unwrap());
+    holds(&b, "a long span");
 }
 
 /// The sign's coarse columns over such a span are laid as span cells when they refine.

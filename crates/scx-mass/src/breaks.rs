@@ -6,10 +6,11 @@
 //! pole lies on no line: [`crate::kronrod::Travel`] finds it.
 
 use scx_curve::arcs::Arcs;
-use scx_curve::{Curve, Curve2};
+use scx_curve::{Curve, Curve2, ParamShift};
 use std::cmp::Ordering;
 
 use scx_num::domain::ParamDomain;
+use scx_num::interval::Ivl;
 use scx_num::vector2d::Point2;
 use scx_nurbs::Approach;
 use scx_nurbs_surface::ParamAxis;
@@ -248,6 +249,71 @@ pub(crate) fn curve_joins(c: &Curve2, lo: f64, hi: f64) -> Vec<(f64, usize)> {
             .map_or_else(Vec::new, |(knots, degree)| joins(&knots, degree, lo, hi)),
         _ => Vec::new(),
     }
+}
+
+/// A pcurve of a NURBS curve at a moved parameter: the curve's knots strictly inside its domain,
+/// its degree and the shift. The join of such a knot lies between floats of the pcurve's
+/// parameter ([`scx_curve::OnChart::knots`] rounds it).
+fn moved(c: &Curve2) -> Option<(&[f64], usize, ParamShift)> {
+    let Curve2::OnChart(o) = c else { return None };
+    let Curve::Nurbs(n) = o.curve() else {
+        return None;
+    };
+    let (k, (low, high)) = (n.knots(), n.knot_vector().ends());
+    let inner = k.partition_point(|&k| k <= low)..k.partition_point(|&k| k < high);
+    (o.shift() != ParamShift::NONE).then_some((k.get(inner)?, n.degree(), o.shift()))
+}
+
+/// The curve's own parameter over `[lo, hi]` of a pcurve moved by `shift`, enclosed as the
+/// pcurve's evaluation takes it.
+fn unmoved(shift: ParamShift, lo: f64, hi: f64) -> Ivl {
+    Ivl::new(lo, hi) * Ivl::from(shift.stretch()) - Ivl::from(shift.by())
+}
+
+/// [`curve_joins`] with a join between two floats given as two, one on either side of it, far
+/// enough off that a range which ends there does not reach the knot by rounding. What lies
+/// between the two is read as [`loose`] says.
+pub(crate) fn sure_joins(c: &Curve2, lo: f64, hi: f64) -> Vec<(f64, usize)> {
+    let Some((knots, p, shift)) = moved(c) else {
+        return curve_joins(c, lo, hi);
+    };
+    let mut out = Vec::new();
+    for (k, smooth) in joins(knots, p, f64::NEG_INFINITY, f64::INFINITY) {
+        let at = (Ivl::from(k) + Ivl::from(shift.by())) / Ivl::from(shift.stretch());
+        let (mut a, mut b, mut step) = (at.lo, at.hi, at.hi - at.lo);
+        // The rounding is of the shift's size, which can be many floats of a small parameter.
+        for _ in 0..64 {
+            let (below, above) = (unmoved(shift, a, a).hi <= k, unmoved(shift, b, b).lo >= k);
+            if below && above {
+                break;
+            }
+            a = if below { a } else { a - step };
+            b = if above { b } else { b + step };
+            step *= 2.0;
+        }
+        out.extend([a, b].map(|t| (t, smooth)));
+    }
+    out.retain(|j| lo < j.0 && j.0 < hi);
+    in_order(&mut out);
+    out
+}
+
+/// Whether a join rougher than `C^n` of a moved pcurve may lie strictly inside `(lo, hi)`: no
+/// float says where, so only the derivatives' hull over the range holds both sides of it.
+pub(crate) fn loose(c: &Curve2, lo: f64, hi: f64, n: usize) -> bool {
+    moved(c).is_some_and(|(knots, p, shift)| {
+        let at = unmoved(shift, lo, hi);
+        let from = knots.partition_point(|&k| k <= at.lo);
+        let to = knots.partition_point(|&k| k < at.hi).max(from);
+        let inside = knots.get(from..to).unwrap_or(&[]);
+        joins(inside, p, at.lo, at.hi).iter().any(|j| j.1 < n)
+    })
+}
+
+/// `joins` sorted, each place once and as rough as its roughest.
+pub(crate) fn in_order(joins: &mut Vec<(f64, usize)>) {
+    joins.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    joins.dedup_by(|b, a| a.0 == b.0);
 }
 
 /// [`curve_joins`] of an edge's curve.

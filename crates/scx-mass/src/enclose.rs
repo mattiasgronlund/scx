@@ -63,8 +63,8 @@ use scx_nurbs_surface::{About, NurbsSurface, ParamAxis};
 use scx_surface::{NetProof, Surface};
 
 use crate::breaks::{
-    Dir, Extent, Lines, base_v, bracket, crossings, curve_joins, edge_joins, net_lines,
-    surface_breaks,
+    Dir, Extent, Lines, base_v, bracket, crossings, edge_joins, in_order, loose, net_lines,
+    sure_joins, surface_breaks,
 };
 use crate::closed;
 use crate::error::{MassDefect, MassError, MassRefusal, MassUnsupported};
@@ -440,7 +440,7 @@ impl<'a> Memo<'a> {
     }
 }
 
-/// A trim's knots, each with how smooth the trim is across it (see [`curve_joins`]).
+/// A trim's knots, each with how smooth the trim is across it (see [`sure_joins`]).
 type Joins = Vec<(f64, usize)>;
 
 /// The joins of `joins` strictly inside `(t0, t1)`.
@@ -1934,6 +1934,11 @@ impl<'a> Engine<'a, '_> {
         let mut from = t0;
         for to in cuts.iter().copied().chain([t1]) {
             self.charge(face, n)?;
+            // Where a join may lie inside the run, at no float, the integrand's range.
+            let n = match (trace, p.path) {
+                (Trace::Trim, Path::Curve(c)) if loose(c, from, to, n) => 0,
+                _ => n,
+            };
             let part = Self::series_part(
                 &mut self.memo,
                 (&p, trace),
@@ -2134,29 +2139,49 @@ impl<'a> Engine<'a, '_> {
     /// `int |D| (|C'| + |D'|) dt` with `D = S(pcurve) - C`; where `D` is smooth over the
     /// cell, also the ruled strip's flux integrated ([`Engine::ruled_part`]).
     fn strip(&mut self, cell: &mut Cell, face: usize, strip: usize) -> Result<(), MassError> {
-        // Between two joins the strip is smooth: a split cell across joins is the sum of its
-        // runs, each charged and bounded as a cell of its own, as in [`Engine::span`]. A start
-        // cell keeps the one coarse bound, which most strips never need to better.
-        let joins: Vec<f64> = self.joins(cell).iter().map(|j| j.0).collect();
-        let coarse = !joins.is_empty();
-        if coarse && cell.depth > 0 {
-            let (mut sum, mut from) = (Ivl::from(0.0), cell.t0);
-            for to in joins.into_iter().chain([cell.t1]) {
-                self.charge(face, STRIP_ORDER)?;
-                let mut run = Cell {
-                    t0: from,
-                    t1: to,
-                    ..*cell
-                };
-                Self::strip_value(&self.set, &mut self.memo, &mut run, (face, strip), false)?;
-                sum = sum + run.value;
-                from = to;
-            }
-            (cell.value, cell.rem, cell.split_t) = (sum, 0.0, true);
-            return Ok(());
+        let ends = self.runs(cell, (face, strip));
+        for _ in &ends {
+            self.charge(face, STRIP_ORDER)?;
         }
-        self.charge(face, STRIP_ORDER)?;
-        Self::strip_value(&self.set, &mut self.memo, cell, (face, strip), coarse)
+        self.strip_runs(cell, (face, strip), &ends)
+    }
+
+    /// Where the runs of a strip's cell end, the last at its own end. Between two joins the
+    /// strip is smooth: a split cell across joins is the sum of its runs, each bounded as a
+    /// cell of its own, as in [`Engine::span`]. A start cell is one run, whose coarse bound
+    /// most strips never need to better, but for the few joins that stand about one knot of
+    /// a moved pcurve: every column of such a pcurve has them.
+    fn runs(&self, c: &Cell, at: (usize, usize)) -> Vec<f64> {
+        let joins = self.joins(c);
+        let split = c.depth > 0 || (joins.len() <= 4 && self.loose(c, at));
+        let joins = if split { joins } else { &[] };
+        joins.iter().map(|j| j.0).chain([c.t1]).collect()
+    }
+
+    /// Whether a strip's pcurve may have a join inside a cell, at no float ([`loose`]).
+    fn loose(&self, c: &Cell, (face, strip): (usize, usize)) -> bool {
+        let st = self.face(face).and_then(|f| f.strips.get(strip));
+        st.is_some_and(|st| loose(st.pcurve, c.t0, c.t1, STRIP_ORDER))
+    }
+
+    /// The value of a strip's cell whose runs end at `ends` ([`Engine::runs`]), not charged.
+    fn strip_runs(
+        &mut self,
+        cell: &mut Cell,
+        at: (usize, usize),
+        ends: &[f64],
+    ) -> Result<(), MassError> {
+        let (whole, mut sum) = (*cell, None);
+        for &to in ends {
+            cell.t1 = to;
+            let coarse = !self.joins(cell).is_empty() || self.loose(cell, at);
+            Self::strip_value(&self.set, &mut self.memo, cell, at, coarse)?;
+            sum = Some(sum.map_or(cell.value, |x: Ivl| x + cell.value));
+            cell.t0 = to;
+        }
+        (cell.t0, cell.t1) = (whole.t0, whole.t1);
+        cell.value = sum.unwrap_or(Ivl::whole());
+        Ok(())
     }
 
     /// [`Engine::strip`] without the charge; `coarse` when the pcurve or the edge has a join
@@ -2402,8 +2427,8 @@ impl<'a> Engine<'a, '_> {
             rem: 0.0,
             split_t: true,
         };
-        let coarse = !self.joins(&cell).is_empty();
-        Self::strip_value(&self.set, &mut self.memo, &mut cell, (face, strip), coarse)?;
+        let ends = self.runs(&cell, (face, strip));
+        self.strip_runs(&mut cell, (face, strip), &ends)?;
         Ok(cell)
     }
 
@@ -3369,7 +3394,7 @@ fn on_lines(samples: &[(f64, f64)], lines: &[f64]) -> Vec<f64> {
     out
 }
 
-/// A piece's column ends, and apart its own joins (its trim's knots, see [`curve_joins`])
+/// A piece's column ends, and apart its own joins (its trim's knots, see [`sure_joins`])
 /// and the proved brackets about its crossings of the break lines (sorted by `at`).
 type ColumnEnds = (Vec<f64>, Joins, Vec<Bracket>);
 
@@ -3379,8 +3404,7 @@ fn strip_joins(mut joins: Joins, st: &Strip<'_>) -> Joins {
     if let Target::Curve(c) = st.edge {
         let edge = edge_joins(c, st.lo, st.hi);
         joins.extend(edge.into_iter().filter(|j| j.1 < STRIP_ORDER));
-        joins.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        joins.dedup_by(|b, a| a.0 == b.0);
+        in_order(&mut joins);
     }
     joins
 }
@@ -3467,7 +3491,7 @@ fn piece_ends(s: &Surface, p: &Piece<'_>, prove: bool) -> ColumnEnds {
     let mut ends = vec![p.lo, p.hi];
     let mut brackets = Vec::new();
     let joins = match p.path {
-        Path::Curve(c) => curve_joins(c, p.lo, p.hi),
+        Path::Curve(c) => sure_joins(c, p.lo, p.hi),
         Path::Segment { .. } => Vec::new(),
     };
     if ulo <= uhi && vlo <= vhi {
@@ -4700,6 +4724,7 @@ mod tests {
     /// (at the full order across the joins it would not); it is split at its middle join.
     #[test]
     fn a_cell_across_joins_holds_the_cells_between_them() {
+        use crate::breaks::curve_joins;
         use scx_nurbs::{KnotVector, NurbsCurve};
         use std::sync::Arc;
         let b = block();
