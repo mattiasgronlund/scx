@@ -39,6 +39,8 @@ struct Body {
     /// The trim of the edge `x = 0`: `(part of the edge, u - u0)`, a polyline.
     trim: Vec<(f64, f64)>,
     both: bool,
+    /// How far the body leans along `x` per unit of `y`, its net and trims with it.
+    lean: f64,
 }
 
 /// A trim that passes `u0` by `d` between each two of 17 even samples, and is `2.5 d` short there.
@@ -58,11 +60,11 @@ fn polyline(ts: &[f64], ps: Vec<[f64; 2]>) -> Curve2 {
     Curve2::Nurbs(Arc::new(NurbsCurve::new(k, ps, None).unwrap()))
 }
 
-fn block(size: [f64; 3]) -> Draft {
+fn block(size: [f64; 3], lean: f64) -> Draft {
     let [w, l, t] = size;
     let map = Affine::from_axes(
         Vec3::new(w, 0.0, 0.0),
-        Vec3::new(0.0, l, 0.0),
+        Vec3::new(lean * l, l, 0.0),
         Vec3::new(0.0, 0.0, t),
         Point3::new(-w, 0.0, 0.0),
     );
@@ -74,8 +76,8 @@ fn block(size: [f64; 3]) -> Draft {
 impl Body {
     fn build(&self) -> Brep {
         let (doc, l) = (Document::default(), self.size[1]);
-        let mut d = block(self.size);
-        let b = block(self.size).finish(&doc).unwrap().0;
+        let mut d = block(self.size, self.lean);
+        let b = block(self.size, self.lean).finish(&doc).unwrap().0;
         for f in b.faces() {
             let Surface::Plane(p) = f.surface() else {
                 panic!("a block's face is a plane")
@@ -90,7 +92,9 @@ impl Body {
             let q = n.z.signum();
             let vs = if q > 0.0 { [0.0, l] } else { [-l, 0.0] };
             let pts = (self.rows.iter())
-                .flat_map(|&[_, x, dz]| vs.map(|v| [x, q * v, z + dz]))
+                .flat_map(|&[_, x, dz]| {
+                    (vs.iter()).map(move |v| [x + self.lean * (q * v), q * v, z + dz])
+                })
                 .collect();
             let us: Vec<f64> = self.rows.iter().map(|r| r[0]).collect();
             let ku = [&us[..1], &us[..], &us[us.len() - 1..]].concat();
@@ -112,7 +116,8 @@ impl Body {
                         panic!("a block's edge is a curve")
                     };
                     let (a, b) = (interval.min(), interval.max());
-                    let (pa, pb) = (curve.point(a), curve.point(b));
+                    let up = |p: Point3| Point3::new(p.x - self.lean * p.y, p.y, p.z);
+                    let (pa, pb) = (up(curve.point(a)), up(curve.point(b)));
                     let on = |x: f64, du: f64| self.u0 + if x == 0.0 { du } else { x };
                     let whole = [(0.0, self.trim[0].1), (1.0, self.trim[0].1)];
                     let trim = if pa.x == 0.0 && pb.x == 0.0 {
@@ -171,6 +176,7 @@ fn past_a_line(size: [f64; 3], step: f64, both: bool) -> Body {
         u0: 0.0,
         trim: spikes(e),
         both,
+        lean: 0.0,
     }
 }
 
@@ -192,6 +198,7 @@ fn past_a_cut(d: f64, step: f64, copy: f64) -> Body {
         u0: p + copy * p,
         trim: spikes(d),
         both: false,
+        lean: 0.0,
     }
 }
 
@@ -221,6 +228,34 @@ fn a_range_across_the_cut_is_read_on_the_copy_it_is_asked_on() {
     past_a_cut(5e-9, 5e-6, -1.0).holds(1e-7);
 }
 
+/// A face trimmed along its own crease, which leans: `u` does not move there, so the cells between
+/// the crease and the base hold nothing, and never showed it (34 wide at the cell cap).
+#[test]
+fn a_face_trimmed_along_a_leaning_crease_is_enclosed_in_few_cells() {
+    let body = Body {
+        rows: vec![[-4.0, -4.0, 0.0], [0.0, 0.0, 0.0], [0.5, 0.7, 0.2]],
+        trim: vec![(0.0, 0.0), (1.0, 0.0)],
+        lean: 0.25,
+        ..past_a_line([4.0, 5.0, 6.0], 0.0, false)
+    };
+    body.holds(1e-10);
+    let v = enclose_volume(&body.build(), 1e-10, &mut Budget::unlimited(), &Stop::new()).unwrap();
+    assert!(v.cells < 200, "{v:?}");
+}
+
+/// Beside a crease with a very steep span past it the first cells are huge, and the rounding they
+/// leave in the running sums hid that the enclosure was as narrow as asked.
+#[test]
+fn a_huge_first_cell_does_not_hide_a_narrow_enclosure() {
+    let e = 8.0 * f64::EPSILON;
+    let body = Body {
+        trim: vec![(0.0, -2.5 * e), (1.0, -2.5 * e)],
+        ..past_a_line([4.0, 5.0, 6.0], 5e-6, false)
+    };
+    let v = enclose_volume(&body.build(), 1e-10, &mut Budget::unlimited(), &Stop::new()).unwrap();
+    assert!(v.settle == Settle::Reached && v.cells < 200, "{v:?}");
+}
+
 /// A body with no line passed keeps its cells, and its range to the bit.
 #[test]
 fn a_body_with_no_line_passed_keeps_its_range() {
@@ -247,8 +282,8 @@ fn straight(a: [f64; 2], b: [f64; 2]) -> Span {
 fn about_a_corner(path: &[Span]) -> Brep {
     let ([w, l, t], size) = ([4.0, 5.0, 6.0], 1e-6);
     let doc = Document::default();
-    let mut d = block([w, l, t]);
-    let b = block([w, l, t]).finish(&doc).unwrap().0;
+    let mut d = block([w, l, t], 0.0);
+    let b = block([w, l, t], 0.0).finish(&doc).unwrap().0;
     let us = [0.0, 1.1, 2.2 + w + 1.0, 2.0 * (1.1 + w + 1.0)];
     let u0 = 3.0 * us[3];
     for f in b.faces() {
