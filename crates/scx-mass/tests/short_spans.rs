@@ -263,6 +263,30 @@ fn corners_of_an_edge_alone_are_held() {
     holds(&splined(&edge, &edge, &side), "short spans");
 }
 
+/// A cubic edge of many spans, off its line and back at each, whose pcurves are straight. A
+/// strip's cell is the sum of its runs, so the knots cost a series each and not a cell each
+/// (it took 1628 cells).
+#[test]
+fn an_edge_of_many_spans_takes_few_cells() {
+    let knots: Vec<f64> = (1..200).map(|i| f64::from(i) / 200.0).collect();
+    let mut edge = Along::new(3, UNIT, &knots, &[]);
+    let k = edge.knots();
+    let k = k.knots();
+    let last = k.len() - 5;
+    edge.at = (0..=last)
+        .map(|i| {
+            let part = (k[i + 1] + k[i + 2] + k[i + 3]) / 3.0;
+            let off = i % 2 == 1 && i != last;
+            (part, if off { 1e-6 } else { 0.0 })
+        })
+        .collect();
+    let straight = Along::new(1, UNIT, &[], &[0.0, 1.0]);
+    let b = splined(&edge, &straight, &straight);
+    holds(&b, "200 spans");
+    let v = enclose_volume(&b, 1e-9, &mut Budget::unlimited(), &Stop::new()).unwrap();
+    assert!(v.cells <= 60, "{v:?}");
+}
+
 /// The sign's coarse columns over such a span are laid as span cells when they refine.
 #[test]
 fn a_body_with_short_spans_has_a_positive_sign() {

@@ -2134,8 +2134,28 @@ impl<'a> Engine<'a, '_> {
     /// `int |D| (|C'| + |D'|) dt` with `D = S(pcurve) - C`; where `D` is smooth over the
     /// cell, also the ruled strip's flux integrated ([`Engine::ruled_part`]).
     fn strip(&mut self, cell: &mut Cell, face: usize, strip: usize) -> Result<(), MassError> {
+        // Between two joins the strip is smooth: a split cell across joins is the sum of its
+        // runs, each charged and bounded as a cell of its own, as in [`Engine::span`]. A start
+        // cell keeps the one coarse bound, which most strips never need to better.
+        let joins: Vec<f64> = self.joins(cell).iter().map(|j| j.0).collect();
+        let coarse = !joins.is_empty();
+        if coarse && cell.depth > 0 {
+            let (mut sum, mut from) = (Ivl::from(0.0), cell.t0);
+            for to in joins.into_iter().chain([cell.t1]) {
+                self.charge(face, STRIP_ORDER)?;
+                let mut run = Cell {
+                    t0: from,
+                    t1: to,
+                    ..*cell
+                };
+                Self::strip_value(&self.set, &mut self.memo, &mut run, (face, strip), false)?;
+                sum = sum + run.value;
+                from = to;
+            }
+            (cell.value, cell.rem, cell.split_t) = (sum, 0.0, true);
+            return Ok(());
+        }
         self.charge(face, STRIP_ORDER)?;
-        let coarse = !self.joins(cell).is_empty();
         Self::strip_value(&self.set, &mut self.memo, cell, (face, strip), coarse)
     }
 
