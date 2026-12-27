@@ -60,16 +60,25 @@ pub fn crossing(a: [f64; 3], b: [f64; 3], axis: usize) -> Option<[f64; 3]> {
     if !a.iter().chain(&b).all(|x| x.is_finite()) {
         return None;
     }
-    // where a difference overflows, the crossing of the segment at half its size, doubled
-    let far = a.iter().zip(&b).any(|(a, b)| !(b - a).is_finite());
-    let size = if far { 0.5 } else { 1.0 };
-    let (a, b) = (a.map(|x| x * size), b.map(|x| x * size));
+    // Where a difference overflows, the same at half the size. Each coordinate has its own
+    // test: half of a coordinate that is almost zero can be zero.
+    let half = |a: f64, b: f64| {
+        if (b - a).is_finite() {
+            (a, b, 1.0)
+        } else {
+            (a * 0.5, b * 0.5, 0.5)
+        }
+    };
     let (&da, &db) = a.get(axis).zip(b.get(axis))?;
+    let (da, db, _) = half(da, db);
     let t = (da / (da - db)).clamp(0.0, 1.0);
+    let along = |a: f64, b: f64| {
+        let (a, b, size) = half(a, b);
+        (a + (b - a) * t) / size
+    };
     let [ax, ay, az] = a;
     let [bx, by, bz] = b;
-    let point = [ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t];
-    let mut point = point.map(|x| x / size);
+    let mut point = [along(ax, bx), along(ay, by), along(az, bz)];
     *point.get_mut(axis)? = 0.0;
     point.iter().all(|p| p.is_finite()).then_some(point)
 }
@@ -178,6 +187,11 @@ mod tests {
             crossing([-1.0, -1e308, 3.0], [1.0, 1e308, 3.0], 0),
             Some([0.0, 0.0, 3.0])
         );
+        // the least numbers along the axis keep their place where another difference overflows
+        let s = f64::from_bits(1);
+        let [x, y, z] = crossing([-s, -1e308, s], [2.0 * s, 1e308, s], 0).expect("a crossing");
+        assert_eq!((x, z), (0.0, s));
+        assert!((y / (-1e308 / 3.0) - 1.0).abs() < 1e-15, "{y:e}");
         // a segment in the plane has no one crossing
         assert_eq!(crossing([0.0, 2.0, 3.0], [0.0, 6.0, 3.0], 0), None);
     }
