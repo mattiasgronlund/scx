@@ -52,8 +52,9 @@ The tests, in `dd.rs`:
   result is subnormal, it tries the ball of the scaled ends (`#[cold]`). It is
   `#[inline(always)]`, which saved 7 instructions on `powf`.
 
-Every radius is at least twice the proven bound, so the tests' own roundings (under `2^-107`
-relative) sit inside the margin. A passing test keeps the double the phase computed. Where the old
+Every radius is larger than the proven bound by more than the tests' own roundings (under `2^-107`
+relative). Most radii are about twice the bound; §4 names those with a smaller margin. The proof
+(§4.0) has each margin. A passing test keeps the double the phase computed. Where the old
 code was already correct, the bits are the same; no pinned hash changed (§7).
 
 ## 3. Determinism
@@ -67,7 +68,7 @@ golden hashes (`fmath_pin`, `xplat_pin`) pass unchanged on x86_64, and under was
 ## 4. Bounds
 
 "Bound" is the proven error of the phase against the true value. "Radius" is what the test
-receives (twice the bound, or more). "Seen" is the largest error a probe measured against
+receives (about twice the bound, if the text does not say otherwise). "Seen" is the largest error a probe measured against
 `scx_testkit::mp` on random and worst-case inputs, where one was run. All values are relative
 unless marked absolute.
 
