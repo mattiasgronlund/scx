@@ -283,7 +283,11 @@ These take over where the rounding test of the fast path fails, 1 call in
   - The bounds above are those of the proof. The bounds that this note had before were smaller, and the radii are
     not twice the new ones. The rounding tests need only 8/9 of the radius, and the proof covers this.
 
-  TIME-SLOW-log
+  MEASURED 2026-12-27, before and after the changes of 12-27, with the new last phase (§4.0), on a Ryzen 9 3900X, one
+  core pinned. On the vendored worst cases, `ln`, `log2`, `log10` and `ln_1p` take 23 to 24% less time on x86-64
+  and on wasm32, and `powf` 14 and 20% less. `log10` has the slowest set: 11.7 to 8.9 µs on x86-64, and 39 to 30 µs on
+  wasm32. In the last phase, `log` takes 11.1 to 8.9 µs and 34 to 27 µs, and `powi` 301 to 255 ns and 894 to 764 ns.
+  Where the double-double phase decides, `ln`, `log2` and `log10` take 4 to 9% less.
 - **The last phase.** `accurate::ln`, `accurate::log2` and `accurate::log10` take what the double-double phase
   leaves: 128 bits, and then 512. Its proof is in §4.0.
 - **What decides at the end of the ladder.** For `ln` and `log2`, V. Lefèvre and J.-M. Muller (the paper of §4.1,
