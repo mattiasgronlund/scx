@@ -886,7 +886,7 @@ impl Cdt {
         }
         // The walk goes round for ever. It cannot in a Delaunay mesh, but it can where a side is
         // an edge only because it is a constraint.
-        for (t, &tri) in (0..).zip(&self.tris) {
+        for (t, &tri) in (0..NONE).zip(&self.tris) {
             watch.read(t, tri);
             if let Ok(found) = self.look(t, tri, q)? {
                 return Ok(found);
