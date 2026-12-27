@@ -649,18 +649,21 @@ fn encroaches(a: Point2, b: Point2, q: Point2) -> bool {
 /// The indices of `p` along a Hilbert curve over their box, ties in `(x, y)` order (equal
 /// points side by side).
 fn hilbert_order(p: &[Point2]) -> Vec<u32> {
-    let mut keyed: Vec<(u32, Point2, u32)> = hilbert_keys(p)
-        .into_iter()
-        .zip(p.iter().copied())
-        .zip(0..)
-        .map(|((k, p), i)| (k, p, i))
+    // The key above the index: most points are alone in their cell, so sorting these numbers
+    // is most of the work.
+    let mut keyed: Vec<u64> = (0..)
+        .zip(hilbert_keys(p))
+        .map(|(i, k): (u64, u32)| u64::from(k) << 32 | i)
         .collect();
-    keyed.sort_by(|(ka, a, _), (kb, b, _)| {
-        ka.cmp(kb)
-            .then(a.x.total_cmp(&b.x))
-            .then(a.y.total_cmp(&b.y))
-    });
-    keyed.into_iter().map(|(_, _, i)| i).collect()
+    keyed.sort_unstable();
+    let at = |v: u64| p.get(v as u32 as usize).map_or((0.0, 0.0), |q| (q.x, q.y));
+    for cell in keyed.chunk_by_mut(|a, b| a >> 32 == b >> 32) {
+        cell.sort_by(|&a, &b| {
+            let ((ax, ay), (bx, by)) = (at(a), at(b));
+            ax.total_cmp(&bx).then(ay.total_cmp(&by))
+        });
+    }
+    keyed.into_iter().map(|v| v as u32).collect()
 }
 
 /// Each point's place on a Hilbert curve of order 16 over the points' bounding box.
