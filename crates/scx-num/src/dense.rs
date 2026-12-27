@@ -120,7 +120,8 @@ pub fn affine_solutions(a: &Matrix, b: &[f64], tolerance: f64) -> Option<AffineS
 /// The `x` at which `|A x - b|` is least, by Householder QR: `None` for fewer rows than
 /// columns, for a `b` not as long as `A` has rows, where a value of `A`, `b` or `x` is not
 /// finite, and where `A`'s columns are dependent (a diagonal entry of the triangle at most
-/// `tolerance` of the largest). The squares of the entries may leave the range.
+/// `tolerance` of the largest). The squares of the entries may leave the range, but not where
+/// one column (or `b`) also has entries too far apart for one scale (about 2^1022).
 #[must_use]
 pub fn least_squares(a: &Matrix, b: &[f64], tolerance: f64) -> Option<Vec<f64>> {
     let (m, n) = (a.num_rows(), a.num_columns());
@@ -145,7 +146,7 @@ pub fn least_squares(a: &Matrix, b: &[f64], tolerance: f64) -> Option<Vec<f64>> 
     // A value left the range: the same with every column, `b` too, at a largest entry in
     // `[1, 2)`. `A_j = 2^p_j C_j` and `b = 2^q c`, so `C y = c` has `y_j = 2^(p_j - q) x_j`.
     let mut columns = columns();
-    let mut powers = to_unit_size(&mut columns);
+    let mut powers = to_unit_size(&mut columns)?;
     let diagonal = reflect(&mut columns, n, Squares::Any)?;
     let q = powers.pop()?;
     // the lengths against the largest power, so that none overflows
@@ -191,7 +192,7 @@ fn back_substitute(mut columns: Vec<Vec<f64>>, diagonal: &[f64]) -> Option<Vec<f
 /// The upper triangle `R` of `A`'s QR factors, square: `|R x| = |A x|` for every `x`, so a
 /// least squares over the rows of `A` is one over the rows of `R`. `None` for fewer rows than
 /// columns, for no columns, and where a value of `A`, the reduction or `R` is not finite. The
-/// squares of the entries may leave the range.
+/// squares of the entries may leave the range as in [`least_squares`].
 #[must_use]
 pub fn triangular_factor(a: &Matrix) -> Option<Matrix> {
     let (m, n) = (a.num_rows(), a.num_columns());
@@ -207,7 +208,7 @@ pub fn triangular_factor(a: &Matrix) -> Option<Matrix> {
     }
     // a value left the range: the same with every column at a largest entry in `[1, 2)`
     let mut columns = columns_of(a);
-    let powers = to_unit_size(&mut columns);
+    let powers = to_unit_size(&mut columns)?;
     let diagonal = reflect(&mut columns, n, Squares::Any)?;
     let mut out = triangle(&columns, &diagonal)?;
     for row in out.chunks_mut(n) {
@@ -245,8 +246,17 @@ fn columns_of(a: &Matrix) -> Vec<Vec<f64>> {
 /// applied to every column after each: the triangle's diagonal, its rows above the diagonal
 /// left in the columns. A zero column is left as it is, its diagonal zero. `None` where a
 /// column or a diagonal entry is not finite, and for [`Squares::InRange`] where the squares
-/// of a column leave the range.
+/// of a column, or its products with another one, leave the range.
 fn reflect(columns: &mut [Vec<f64>], count: usize, squares: Squares) -> Option<Vec<f64>> {
+    // a column so small that its products with another one leave the range; a large one shows
+    // in the result
+    let tiny = |c: &Vec<f64>| {
+        let sum = c.iter().map(|x| x * x).sum::<f64>();
+        sum < LEAST_SQUARES_SUM && c.iter().any(|x| *x != 0.0)
+    };
+    if squares == Squares::InRange && columns.iter().any(tiny) {
+        return None;
+    }
     let mut diagonal = Vec::with_capacity(count);
     for k in 0..count {
         let (done, rest) = columns.split_at_mut_checked(k + 1)?;
@@ -298,33 +308,42 @@ enum Squares {
     Any,
 }
 
-/// Whether `sum`, a rounded sum of squares, lost nothing to the range: it is finite, and so
-/// far above the least number that a square rounded to a subnormal one does not count.
+/// `2^-960`: a sum of squares from here on is so far above the least number that a square
+/// rounded to a subnormal one does not count.
+const LEAST_SQUARES_SUM: f64 = f64::from_bits(63 << 52);
+
+/// Whether `sum`, a rounded sum of squares, lost nothing to the range, and has room for the
+/// square of a [`reflect`]ed column, which is up to 4 times as large.
 pub(crate) fn squares_hold(sum: f64) -> bool {
-    // 2^-960
-    const LEAST: f64 = f64::from_bits(63 << 52);
-    (LEAST..=f64::MAX).contains(&sum)
+    // 2^1020
+    const MOST: f64 = f64::from_bits(2043 << 52);
+    (LEAST_SQUARES_SUM..=MOST).contains(&sum)
 }
 
-/// Scales each column by a power of two to a largest entry in `[1, 2)`, exactly but for
-/// entries that become subnormal: the power `p` of each, its values `2^p` times the scaled
-/// ones. A zero column is left as it is. The values are finite.
-fn to_unit_size(columns: &mut [Vec<f64>]) -> Vec<i64> {
+/// Scales each column by a power of two to a largest entry in `[1, 2)`: the power `p` of
+/// each, its values `2^p` times the scaled ones. A zero column is left as it is. `None` where
+/// a column spans so much of the range that the scale would round an entry. The values are
+/// finite.
+fn to_unit_size(columns: &mut [Vec<f64>]) -> Option<Vec<i64>> {
     columns
         .iter_mut()
         .map(|column| {
             let largest = column.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
             if largest == 0.0 {
-                return 0;
+                return Some(0);
             }
             let p = match largest.to_bits() >> 52 {
                 0 => -1011 - i64::from(largest.to_bits().leading_zeros()),
                 e => i64::try_from(e).unwrap_or(0) - 1023,
             };
             for x in column {
-                *x = scale_by_pow2(*x, -p);
+                let scaled = scale_by_pow2(*x, -p);
+                if scale_by_pow2(scaled, p) != *x {
+                    return None;
+                }
+                *x = scaled;
             }
-            p
+            Some(p)
         })
         .collect()
 }
@@ -492,6 +511,22 @@ mod tests {
             let x = least_squares(&a, &vec![u; rows], 1e-12).unwrap();
             assert!((x[0] * 28.0 - 1.0).abs() < 1e-15, "{x:?}");
         }
+        // a right side whose products with the column leave the range, on each side of it
+        let p = |e: i64| scale_by_pow2(1.0, e);
+        for (a, b, want) in [
+            (vec![p(-64)], vec![p(-1013)], p(-949)),
+            (vec![p(200), p(-875)], vec![0.0, p(1000)], p(-275)),
+            (vec![1.5 * p(-600)], vec![p(-1074)], p(-474) / 1.5),
+            // the square of the column fits, and that of its reflection does not
+            (vec![1.25 * p(511)], vec![p(34)], p(-477) / 1.25),
+        ] {
+            let x = least_squares(&matrix(a.len(), 1, &a), &b, 1e-12).unwrap();
+            assert!((x[0] / want - 1.0).abs() < 1e-15, "{a:?}: {x:?}");
+        }
+        // no scale holds both entries of this column
+        let wide = matrix(2, 1, &[p(600), p(-475)]);
+        assert_eq!(least_squares(&wide, &[0.0, p(1000)], 1e-12), None);
+        assert_eq!(triangular_factor(&wide), None);
         // columns of two sizes: one is dependent by `tolerance`, and none is without it
         let two = matrix(2, 2, &[1e-200, 0.0, 0.0, 1e-170]);
         assert_eq!(least_squares(&two, &[1e-200, 1e-170], 1e-12), None);
