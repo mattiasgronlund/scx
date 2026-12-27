@@ -359,6 +359,39 @@ fn a_wall_whose_seam_is_on_a_slit_keeps_its_width() {
     let v = enclose_volume(&b, 1e-9, &mut Budget::unlimited(), &Stop::new()).unwrap();
     assert!(v.lo <= exact && exact <= v.hi, "{v:?} misses {exact}");
     assert!(v.settle == Settle::Reached && v.cells < 300, "{v:?}");
+    for shell in b.shells() {
+        let mut scratch = Scratch::new();
+        let (mut budget, stop) = (Budget::unlimited(), Stop::new());
+        let sign = volume_sign(&b, shell.id(), &mut scratch, &mut budget, &stop).unwrap();
+        assert_eq!(sign == Sign::Positive, shell.region().is_solid());
+    }
+}
+
+/// What a trim's reach is read from: a box that ends on a slit holds one of its two sides at least,
+/// and not always the one that the trim is read on, so the reach has the gap too.
+#[test]
+fn a_box_that_ends_on_a_slit_is_within_the_gap_of_both_sides() {
+    let g = 1e-9;
+    let points = [[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [0.0, -g]];
+    let points = points
+        .iter()
+        .flat_map(|p| [0.0, 1.0].map(|y| [p[0], y, p[1]]));
+    let knots = |k: &[f64]| KnotVector::new(1, k.to_vec()).unwrap();
+    let net = NurbsSurface::new(
+        knots(&[0.0, 0.0, 0.7, 1.5, 2.2, 2.2]),
+        knots(&[0.0, 0.0, 1.0, 1.0]),
+        Net::new(4, 2, points.collect()).unwrap(),
+        None,
+    );
+    let s = Surface::Nurbs(Arc::new(net.unwrap().with_period(ParamAxis::U).unwrap()));
+    for cut in [2.2, 3.0 * 2.2] {
+        for (a, b) in [(cut - 0.1, cut), (cut, cut), (cut, cut + 0.1)] {
+            let uv = Extent2d::from_bounds(a, 0.0, b, 1.0).unwrap();
+            let z = s.box_over(uv).unwrap();
+            let (lo, hi) = (z.min().z, z.max().z);
+            assert!(lo <= 0.0 && hi >= -g, "{a} {b}: {z:?}");
+        }
+    }
 }
 
 /// Case 2 with a trim that runs to and fro over the cut by a rounding: the slit is in the face.
