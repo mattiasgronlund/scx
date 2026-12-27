@@ -566,17 +566,17 @@ const PLAIN_STEP: f64 = 9.313225746154785e-10;
 /// remaining error (the square of the step, times `p'' / 2p'`) is far below one.
 const FINE_STEP: f64 = 4.440892098500626e-16;
 
-/// Newton steps per root at most, from near the root. A guard, not a budget.
+/// Newton steps per critical point at most, from near it. A guard, not a budget.
 const MAX_STEPS: usize = 100;
 
-/// Plain Newton steps per root at most, from its start. A start can be far from the
+/// Steps per root at most, plain or compensated, from its start. A start can be far from the
 /// root, past a group of `k` others around a point `z` (the coefficients' sizes put
 /// groups up to `2^128` apart without a [`split`]): there `p ~ (x - z)^k` and each step
 /// closes only `1 / k` of the way to `z` (at least `0.41` bits for `k <= 4`), and the
 /// distance can span the doubles' range (`2^2098`); bisection of a bracket that wide
 /// takes as many halvings. So a guard, again, that does not end a search still making
 /// progress.
-const PLAIN_STEPS: usize = 8192;
+const SEARCH_STEPS: usize = 8192;
 
 /// The roots of a cubic with positive leading coefficient, ascending and distinct, and the
 /// points that separated them: its critical points (where the derivative's discriminant is
@@ -1167,7 +1167,7 @@ fn newton<const N: usize>(
         rising,
     };
     let mut x = start;
-    for _ in 0..PLAIN_STEPS {
+    for _ in 0..SEARCH_STEPS {
         let (p, d, size) = horner(&c.hi, x);
         if p.abs() <= g * size {
             // The sign is noise. Without `finish`, a root this well conditioned (the
@@ -1208,17 +1208,29 @@ fn newton<const N: usize>(
 /// Compensated Newton steps from `x` within `bracket`, until the step is within two units
 /// in the last place or the value is within its error bound. Not inlined: the products'
 /// calls (x86-64's `fma`) would otherwise spill the plain steps' registers too.
+///
+/// Near a triple or quadruple root the plain slope can be only rounding, and Newton's steps
+/// then go from side to side and do not come nearer. Thus each point must halve the least
+/// value before it. If it does not, the next point is [`Bracket::halfway`]. Each step then
+/// halves the least value or the bracket (or doubles the distance from its finite end), and
+/// the sum of these steps is below [`SEARCH_STEPS`].
 #[inline(never)]
 fn polish<const N: usize>(c: &Poly<N>, mut bracket: Bracket, mut x: f64) -> f64 {
     let g = gamma::<N>();
-    for _ in 0..MAX_STEPS {
+    let mut least = f64::INFINITY;
+    for _ in 0..SEARCH_STEPS {
         let (p, d, size) = c.compensated(x);
         if p.abs() <= 2.0 * (U * p.abs() + g * g * size) {
             break;
         }
-        let Some((next, step, outward)) = bracket.step(x, p, d) else {
+        let Some((mut next, mut step, mut outward)) = bracket.step(x, p, d) else {
             break;
         };
+        if p.abs() > 0.5 * least {
+            (next, outward) = bracket.halfway(x);
+            step = (next - x).abs();
+        }
+        least = least.min(p.abs());
         x = next;
         if step <= FINE_STEP * x.abs() && !outward {
             break;
@@ -1255,15 +1267,20 @@ impl Bracket {
             return None;
         }
         if !(next > self.a && next < self.b) {
-            next = if self.a.is_finite() && self.b.is_finite() {
-                self.a + 0.5 * (self.b - self.a)
-            } else {
-                outward = true;
-                let end = if self.a.is_finite() { self.lo } else { self.hi };
-                end + 2.0 * (x - end)
-            };
+            (next, outward) = self.halfway(x);
         }
         Some((next, (next - x).abs(), outward))
+    }
+
+    /// The midpoint, or, with an infinite end, the point twice as far from the finite one
+    /// as `x` (and `true`).
+    fn halfway(&self, x: f64) -> (f64, bool) {
+        if self.a.is_finite() && self.b.is_finite() {
+            (self.a + 0.5 * (self.b - self.a), false)
+        } else {
+            let end = if self.a.is_finite() { self.lo } else { self.hi };
+            (end + 2.0 * (x - end), true)
+        }
     }
 }
 
@@ -1342,6 +1359,47 @@ mod tests {
         assert_eq!(r.len(), 2);
         let r = solve_quartic(&[1.0, 0.0, -2.0, 0.0, 1.0], EFF_ZERO);
         assert!(close(&sorted(&r), &[-1.0, 1.0], 1e-9));
+    }
+
+    // Beside an almost quadruple root the plain slope is only rounding: the last search went
+    // from side to side of the root and stopped `2e-7` and `3e-7` from it. The coefficients'
+    // alternating sum is zero, so `-1` is an exact root.
+    #[test]
+    fn quartic_almost_quadruple_root() {
+        for bits in [
+            [
+                0x400f_ffff_ffff_ffde,
+                0x402f_ffff_ffff_fff5,
+                0x4038_0000_0000_0000,
+                0x4030_0000_0000_0000,
+                0x400f_ffff_ffff_fff6,
+            ],
+            [
+                0x3ff0_0000_0000_8001,
+                0x4010_0000_0000_6002,
+                0x4018_0000_0000_6001,
+                0x4010_0000_0000_1fff,
+                0x3fef_ffff_ffff_fffe,
+            ],
+        ] {
+            let r = solve_quartic(&bits.map(f64::from_bits), 0.0);
+            assert!(r.iter().any(|x| (x + 1.0).abs() <= 1e-9), "{r:?}");
+        }
+    }
+
+    // One root and a complex pair near 62, and a root by `1.3e20`: the bracket of the first
+    // is about `2^60` times the root, and 100 steps did not close it (they stopped at 202).
+    #[test]
+    fn quartic_almost_triple_root_in_a_wide_bracket() {
+        let bits: [u64; 5] = [
+            0x456d_2d85_f528_dcf8,
+            0xc526_96db_5272_3772,
+            0x44c7_5166_86a7_7313,
+            0xc450_0bf9_7af1_db85,
+            0x4022_0000_0000_0009,
+        ];
+        let r = solve_quartic(&bits.map(f64::from_bits), 0.0);
+        assert_roots(&r, &[62.001_159_134_204_43, 1.315_603_382_942_929_4e20]);
     }
 
     #[test]
