@@ -163,6 +163,8 @@ impl From<Exhausted> for CdtError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// perf: a triangle fills half a cache line, so it never lies across two.
+#[repr(align(32))]
 struct Tri {
     /// Corners, counter-clockwise.
     v: [u32; 3],
