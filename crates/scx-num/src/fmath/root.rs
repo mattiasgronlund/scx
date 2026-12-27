@@ -150,9 +150,10 @@ const DOWN: f64 = f64::from_bits(0x1a70_0000_0000_0000);
 const LOWEST: f64 = f64::from_bits(0x0170_0000_0000_0000);
 
 /// `sqrt(long^2 + short^2)` as `(h, l)` with `h = fl(h + l)`, within `2^-65` of it relative,
-/// for `0 <= short <= long` and `long` in `[2^-90, 2^300]`.
+/// for `0 <= short <= long` and `long` from `2^-90` to `2^300`, and also for the sizes that
+/// [`hypot_rare`] scales to: `long` from `2^-400` to `2^510`, with `short` above `2^-60 long`.
 ///
-/// `long` and `root` are in the range of [`two_prod_err`], as `|long^2| >= 2^-180`. A small
+/// `long` and `root` are in the range of [`two_prod_err`], as `long^2 >= 2^-800`. A small
 /// `short` is not: below about `2^-484`, the error of its square is not exact, with an FMA or
 /// without. But it is then within a few `2^-1074`, and so far below the bound.
 #[inline]
