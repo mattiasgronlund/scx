@@ -79,8 +79,10 @@ impl<const D: usize> NurbsSurface<D> {
 
     /// The pieces of `axis` that `t` meets ([`pieces`]), `t` first taken into the domain by
     /// whole periods where the surface repeats along `axis` (a range across the domain's end
-    /// in two parts). A point is read at [`NurbsSurface::home`]; a range holds that place of each
-    /// of its points, and the exact copy of each that lies in the domain. `None` for a range too many periods out for its copy to be told
+    /// in two parts). A point is read at [`NurbsSurface::home`]. A range that
+    /// [`NurbsSurface::read_in_place`] tells is read as it is, the last knot itself too; any other
+    /// holds the home of each of its points, and the exact copy of each that lies in the domain.
+    /// `None` for a range too many periods out for its copy to be told
     /// ([`NurbsSurface::copies_met`]).
     fn parts<T: Ranged>(&self, axis: ParamAxis, t: T, side: Approach) -> Option<Vec<(usize, T)>> {
         let kv = self.knot_vector(axis);
@@ -100,9 +102,7 @@ impl<const D: usize> NurbsSurface<D> {
         // place it stands for: undefined, as `NurbsSurface::own_parts` has it.
         self.copies_met(axis, lo, lo)?;
         let domain = self.param_domain(axis);
-        let Some(wrapped) = domain.wrapped(lo, hi) else {
-            return pieces(kv, t, side);
-        };
+        let wrapped = domain.wrapped(lo, hi);
         // `t` itself is moved, not its range alone: a ring with derivatives keeps them. By
         // the copies `wrapped` took its parts from (PF2736 review: a floor of its own was a
         // copy off where the quotient rounds, and the parts then met no moved range).
@@ -121,12 +121,17 @@ impl<const D: usize> NurbsSurface<D> {
             add(&mut out, pieces(kv, at(a).join(at(b)), side)?);
             return Some(out);
         }
-        for (k, (a, b)) in [turns, turns + 1.0].into_iter().zip(wrapped) {
-            let part = moved(k);
-            let (lo, hi) = part.ends();
-            if lo <= b && a <= hi {
-                add(&mut out, pieces(kv, part.clip(a, b), side)?);
+        if let Some(wrapped) = wrapped {
+            for (k, (a, b)) in [turns, turns + 1.0].into_iter().zip(wrapped) {
+                let part = moved(k);
+                let (lo, hi) = part.ends();
+                if lo <= b && a <= hi {
+                    add(&mut out, pieces(kv, part.clip(a, b), side)?);
+                }
             }
+        } else {
+            // On the domain as `a + p` rounds, which can be past the last knot.
+            add(&mut out, pieces(kv, t, side)?);
         }
         // A point is read at `home`, a rounding off its exact copy: on a short span far from it,
         // and past a cut that `a + p` rounds. `home` keeps the order on one copy, so what it
@@ -534,7 +539,8 @@ mod tests {
 
     /// A range holds each of its points as they are read, on spans so short that the rounding of
     /// the way home tells: far out, a few periods out, from the last knot of a period that
-    /// rounds, and a rounding below the first knot.
+    /// rounds, up to a rounding past that knot, and a rounding below the first knot. The ends of
+    /// the net are a gap apart that a period allows, so its two ends are told from one another.
     #[test]
     fn a_range_holds_its_points_where_home_reads_them() {
         let closed = |[a, x, y, z, b]: [f64; 5]| {
@@ -545,7 +551,7 @@ mod tests {
                 [-1.0, 4.0],
                 [-5.0, -3.0],
                 [2.0, -6.0],
-                [5.0, 0.0],
+                [5.0 - 5e-10, 0.0],
             ];
             let points = ring
                 .iter()
@@ -575,6 +581,7 @@ mod tests {
             2.569600048728698,
             2.9467720674350284,
         ];
+        let past: [f64; 5] = [-2.0427810260254615, -1.5, -0.5, 0.25, 0.5076369681463155];
         let first = [
             -0.00023294970499730216,
             0.497682756419484,
@@ -586,6 +593,7 @@ mod tests {
             (far, 89443981868677.3, 89443981868677.36),
             (near, -94.48973904460058, -94.13568967719577),
             (last, last[4], last[4].next_up()),
+            (past, -1.0, past[4].next_up()),
             (first, -0.0002329497049973206, -0.00023294970499732054),
         ] {
             let s = closed(knots);
