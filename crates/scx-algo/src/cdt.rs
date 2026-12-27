@@ -773,14 +773,17 @@ impl Cdt {
         let mut at = Vec::with_capacity(p.len());
         at.extend([0; 3]);
         at.resize(p.len(), NONE);
+        // Each point adds two triangles to the first one.
+        let mut tris = Vec::with_capacity(2 * points.len() + 1);
+        tris.push(Tri {
+            v: OUTER,
+            n: [NONE; 3],
+            c: [0; 3],
+        });
         Ok(Self {
             p,
             n,
-            tris: vec![Tri {
-                v: OUTER,
-                n: [NONE; 3],
-                c: [0; 3],
-            }],
+            tris,
             at,
             last: 0,
         })
