@@ -89,8 +89,9 @@ The results have the same bits as before.
 - **Time.** MEASURED 2026-12-27 on a Ryzen 9 3900X, one core pinned. On the vendored worst cases, a call takes 14 to
   27% less time than before on x86-64 and 15 to 41% less on wasm32, for each function that has these paths. The
   slowest set is `acos`: 18.8 to 14.3 µs on x86-64 and 69.6 to 55.0 µs on wasm32.
-- **How to run it again.** In a checkout of that tag, `python3 proofs/compare.py --scx SCX` compares the two texts;
-  it needs only Python. `proofs/check.sh RATTLE` checks the proofs.
+- **How to run it again.** In a checkout of that tag, `python3 proofs/compare.py --part slow-last --scx SCX` compares
+  the two texts; it needs only Python. The parts `slow-log`, `slow-exp`, `slow-trig` and `slow-inverse` compare the
+  other slow paths. `proofs/check.sh RATTLE` checks the proofs.
 
 ### 4.1 `exp`, `exp2`, `sinh`, `cosh`, `tanh`
 
