@@ -20,6 +20,7 @@ mod pin_railed_shell;
 mod placed;
 mod rounding;
 mod spans;
+mod strip_lines;
 mod thin;
 mod tp_kernel_d;
 mod truth;
