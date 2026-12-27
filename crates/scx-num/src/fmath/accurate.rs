@@ -939,9 +939,9 @@ pub(super) fn powi(x: f64, n: i32) -> f64 {
 /// The double nearest `sqrt(a^2 + b^2)`, given `r` within one ulp of it, for finite
 /// nonnegative `a` and `b` (not both zero): `r` moved to a neighbour while the square of
 /// the midpoint between them says the root lies past it, a tie to even. Exact: the sum of
-/// squares spans under 240 bits and the midpoints' squares 108, inside 320.
-#[cold]
-#[inline(never)]
+/// squares spans under 240 bits and the midpoints' squares 108, inside 320. The reference of
+/// `hypot`'s tests; `hypot` itself ends in `exact_root`.
+#[cfg(test)]
 pub(super) fn hypot_exact(a: f64, b: f64, r: f64) -> f64 {
     const P: usize = 5;
     let (ba, bb) = (Big::from_f64(a, P), Big::from_f64(b, P));
@@ -956,7 +956,7 @@ pub(super) fn hypot_exact(a: f64, b: f64, r: f64) -> f64 {
 
 /// The double nearest `c / sqrt(sx^2 + sn^2)` for the scaled components of
 /// [`super::root::unit2`] (`c` one of `sx`, `sn`; both normal, within `2^61` of each
-/// other), given `r` within one ulp of it: as [`hypot_exact`], each midpoint `mid` against
+/// other), given `r` within one ulp of it: as `hypot_exact`, each midpoint `mid` against
 /// the value by the sign of `c^2 - mid^2 (sx^2 + sn^2)`, exactly (the sum spans under 230
 /// bits, times the 108-bit square of a midpoint, inside 384), a tie to even.
 #[cold]
@@ -1003,9 +1003,8 @@ pub(super) fn below_midpoint(mn: f64, mx: f64, t: f64) -> f64 {
 
 /// The double nearest `cbrt(x)` for a finite positive `x`, given `r` within one ulp of
 /// it, as [`hypot_exact`]: the cube of a 54-bit midpoint is 162 bits, inside 256, and
-/// never equals a double, so no tie arises.
-#[cold]
-#[inline(never)]
+/// never equals a double, so no tie arises. The reference of `cbrt`'s tests, as [`hypot_exact`].
+#[cfg(test)]
 pub(super) fn cbrt_exact(x: f64, r: f64) -> f64 {
     const P: usize = 4;
     let bx = Big::from_f64(x, P);

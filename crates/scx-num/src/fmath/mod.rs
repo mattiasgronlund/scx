@@ -127,6 +127,7 @@ mod big;
 pub(crate) mod dd;
 mod degrees;
 mod erf;
+mod exact_root;
 mod exp;
 #[cfg(test)]
 mod fast_check;
