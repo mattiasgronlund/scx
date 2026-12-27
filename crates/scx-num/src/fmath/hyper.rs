@@ -132,6 +132,7 @@ fn signed(r: Option<f64>, x: f64) -> Option<f64> {
 }
 
 /// `sinh(x)`.
+#[cold]
 #[inline(never)]
 pub(super) fn sinh_rare(x: f64) -> f64 {
     match sinh_dd(x) {
@@ -165,6 +166,7 @@ fn sinh_dd(x: f64) -> Option<f64> {
 }
 
 /// `cosh(x)`.
+#[cold]
 #[inline(never)]
 pub(super) fn cosh_rare(x: f64) -> f64 {
     match cosh_dd(x) {
@@ -192,6 +194,7 @@ fn cosh_dd(x: f64) -> Option<f64> {
 
 /// `(sinh(x), cosh(x))`, each with the bits of [`sinh_rare`] and [`cosh_rare`] (the same rounding
 /// tests and fallbacks), the exponential and its reciprocal taken once for both.
+#[cold]
 #[inline(never)]
 pub(super) fn sinh_cosh_rare(x: f64) -> (f64, f64) {
     let (s, c) = sinh_cosh_dd(x);
@@ -233,6 +236,7 @@ fn sinh_cosh_dd(x: f64) -> (Option<f64>, Option<f64>) {
 }
 
 /// `tanh(x)`.
+#[cold]
 #[inline(never)]
 pub(super) fn tanh_rare(x: f64) -> f64 {
     match tanh_dd(x) {
@@ -282,6 +286,7 @@ fn tanh_high(a: f64) -> Option<f64> {
 }
 
 /// `e^x - 1`.
+#[cold]
 #[inline(never)]
 pub(super) fn exp_m1_rare(x: f64) -> f64 {
     match exp_m1_dd(x) {
@@ -357,6 +362,7 @@ fn far(a: f64, sign: f64) -> (f64, f64) {
 
 /// `asinh(x)` where the rounding test of the fast path fails, and for the arguments that it does
 /// not take.
+#[cold]
 #[inline(never)]
 pub(super) fn asinh_rare(x: f64) -> f64 {
     match asinh_phase(x) {
@@ -393,6 +399,7 @@ fn asinh_phase(x: f64) -> Option<f64> {
 }
 
 /// `acosh(x)`, as [`asinh_rare`].
+#[cold]
 #[inline(never)]
 pub(super) fn acosh_rare(x: f64) -> f64 {
     match acosh_phase(x) {
@@ -426,6 +433,7 @@ fn acosh_phase(x: f64) -> Option<f64> {
 }
 
 /// `atanh(x)`, as [`asinh_rare`].
+#[cold]
 #[inline(never)]
 pub(super) fn atanh_rare(x: f64) -> f64 {
     match atanh_phase(x) {
