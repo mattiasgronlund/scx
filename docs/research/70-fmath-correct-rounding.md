@@ -531,8 +531,8 @@ outside the range of the fast path.
 - **What is not proved of `ln_gamma`.** The lower bound of `|y|` next to the zeros, and that no value is so near a
   midpoint that both tests refuse it (§5).
 - **How to compare `ln_gamma` again.** In a checkout of that tag, `python3 proofs/compare.py --part gamma --scx SCX`
-  compares the two texts. It does not compare `ln_dd` and `ln_1p_dd`, which `ln_gamma` uses: `--part slow-log` does.
-  So the proof needs the change to the slow paths of `ln` in SCX too. `proofs/check.sh RATTLE` checks the proofs.
+  compares the two texts. The part also has the slow paths of `ln`, because `ln_gamma` calls `ln_dd` and `ln_1p_dd`. So
+  it needs the change to these slow paths in SCX. `proofs/check.sh RATTLE` checks the proofs.
 
 TIME-SLOW-gamma
 
