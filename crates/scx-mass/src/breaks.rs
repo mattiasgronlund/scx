@@ -109,7 +109,7 @@ pub(crate) fn net_lines(s: &Surface, dir: Dir, (lo, hi): (f64, f64), which: Line
     let ParamDomain::Periodic { period, base, .. } = patch::copies(s, axis) else {
         return out;
     };
-    if !(period > 0.0 && (hi - lo) / period < crate::enclose::MAX_PATCHES as f64) {
+    if !told((period, base), (lo, hi)) {
         return out;
     }
     let (m0, m1) = (
@@ -150,6 +150,17 @@ pub(crate) fn net_lines(s: &Surface, dir: Dir, (lo, hi): (f64, f64), which: Line
     out
 }
 
+/// Whether the lines of a closed net's copies in `(lo, hi)` are all told, the net's own copy
+/// starting at `base`: a range of too many periods is cut on the net's own knots only, and so is
+/// one so far out that a float cannot count the copies, where a walk over them would not end.
+pub(crate) fn told((period, base): (f64, f64), (lo, hi): (f64, f64)) -> bool {
+    // `2^52`: the walks take a few copies more.
+    const COUNTED: f64 = 4_503_599_627_370_496.0;
+    period > 0.0
+        && (hi - lo) / period < crate::enclose::MAX_PATCHES as f64
+        && (lo - base).abs().max((hi - base).abs()) / period < COUNTED
+}
+
 /// How many cuts of `s` across `dir` lie strictly inside `(lo, hi)`: none where it does not close,
 /// and no count (infinite) over more than [`MAX_PATCHES`](crate::enclose::MAX_PATCHES) periods.
 pub(crate) fn cuts(s: &Surface, dir: Dir, (lo, hi): (f64, f64)) -> f64 {
@@ -162,7 +173,7 @@ pub(crate) fn cuts(s: &Surface, dir: Dir, (lo, hi): (f64, f64)) -> f64 {
     else {
         return 0.0;
     };
-    if (hi - lo) / period < crate::enclose::MAX_PATCHES as f64 {
+    if told((period, base), (lo, hi)) {
         cuts_within(period, [base, last], (lo, hi)).len() as f64
     } else {
         f64::INFINITY

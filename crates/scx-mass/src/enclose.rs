@@ -65,7 +65,7 @@ use scx_surface::{NetProof, Surface};
 
 use crate::breaks::{
     Dir, Extent, Lines, base_v, bracket, crossings, cuts, edge_joins, in_order, line_hits, loose,
-    net_lines, sure_joins, surface_breaks,
+    net_lines, sure_joins, surface_breaks, told,
 };
 use crate::closed;
 use crate::error::{MassDefect, MassError, MassRefusal, MassUnsupported};
@@ -852,11 +852,7 @@ fn patches(s: &Surface, u: Ivl, v: Ivl) -> Option<Vec<Patch>> {
     if !(u.is_finite() && v.is_finite()) {
         return None;
     }
-    // The lines of a range of too many periods are not all told ([`net_lines`]).
-    let long = |axis, x: Ivl| {
-        (patch::copies(s, axis).period()).is_some_and(|p| (x.hi - x.lo) / p >= MAX_PATCHES as f64)
-    };
-    if long(ParamAxis::U, u) || long(ParamAxis::V, v) {
+    if long(s, Dir::U, (u.lo, u.hi)) || long(s, Dir::V, (v.lo, v.hi)) {
         return None;
     }
     let parts = |dir, x: Ivl| {
@@ -1074,7 +1070,7 @@ fn span_g(n: &NurbsSurface<3>, i: usize, j: usize, flux: Flux) -> Option<Ivl> {
 
 /// Whether a line across which `s` may not be smooth lies strictly inside `x`.
 fn crosses(s: &Surface, dir: Dir, x: Ivl) -> bool {
-    !x.is_finite() || !rough(s, dir, x.lo, x.hi).is_empty()
+    !x.is_finite() || long(s, dir, (x.lo, x.hi)) || !rough(s, dir, x.lo, x.hi).is_empty()
 }
 
 /// One loop as the enclosure reads it: its pieces, its uses' strips, its corners' cap
@@ -3141,15 +3137,20 @@ impl Slits {
 
     /// The ranges `x` of a trim met with the face's own. A trim along the upper end of them is
     /// read from a float below: a net is read from above at a line, so on a cut that would be the
-    /// cut's other side, where the face is not.
+    /// cut's other side, where the face is not. The float of a trim's end can be rounded out of the
+    /// ranges: its place is in them, so it is read at the end that it is past.
     fn read(&self, x: [Ivl; 2]) -> [Ivl; 2] {
         let Some([u, v]) = self.range else {
             return x;
         };
-        let one = |x: Ivl, of: Ivl| match x.meet(of) {
-            Some(x) if x.lo == of.hi => Ivl::new(x.hi.next_down(), x.hi),
-            Some(x) => x,
-            None => x,
+        let one = |x: Ivl, of: Ivl| {
+            let end = if x.lo > of.hi { of.hi } else { of.lo };
+            let x = x.meet(of).unwrap_or_else(|| Ivl::from(end));
+            if x.lo == of.hi {
+                Ivl::new(x.hi.next_down(), x.hi)
+            } else {
+                x
+            }
         };
         [one(x[0], u), one(x[1], v)]
     }
@@ -3162,10 +3163,14 @@ impl Slits {
             if of(self.slips, dir) == 0.0 && of(self.open, dir) == 0.0 {
                 return 0.0;
             }
-            let (lo, hi) = ends_too(x);
-            let gaps = rough(s, dir, lo, hi).into_iter();
-            let gaps = gaps.map(|c| self.apart(s, dir, c, y));
-            gaps.fold(0.0, |sum, g| if g == 0.0 { sum } else { up(sum + g) })
+            let passed = Passed::over(s, dir, (x.lo, x.hi), of(self.slips, dir));
+            let gaps = passed.lines.iter().map(|&c| self.apart(s, dir, c, y));
+            let sum = gaps.fold(0.0, |sum, g| if g == 0.0 { sum } else { up(sum + g) });
+            if passed.times == 1.0 || sum == 0.0 {
+                sum
+            } else {
+                up(sum * passed.times)
+            }
         })
     }
 
@@ -3212,10 +3217,12 @@ impl Slits {
     }
 
     /// The gap of the line `c` across `dir`: nothing where it is no open cut, or where the whole
-    /// face is on one side of it.
+    /// face is on one side of it. In a face too many periods long to tell its lines ([`long`]) `c`
+    /// stands for the lines of all copies ([`Passed`]).
     fn at(&self, s: &Surface, dir: Dir, c: f64) -> f64 {
         let open = of(self.open, dir);
-        let inside = (self.range.map(|r| of(r, dir))).is_none_or(|x| x.lo < c && c < x.hi);
+        let inside = (self.range.map(|r| of(r, dir)))
+            .is_none_or(|x| long(s, dir, ends_too(x)) || (x.lo < c && c < x.hi));
         if open == 0.0 || !inside || cuts(s, dir, ends_too(Ivl::from(c))) == 0.0 {
             0.0
         } else {
@@ -3237,6 +3244,61 @@ fn ends_too(x: Ivl) -> (f64, f64) {
     (x.lo.next_down(), x.hi.next_up())
 }
 
+/// Whether the lines of `s` across `dir` in `(lo, hi)` are not all told, the range being too many
+/// periods long or too far out ([`told`]): no reading of it by one patch is one of the surface.
+fn long(s: &Surface, dir: Dir, range: (f64, f64)) -> bool {
+    match patch::copies(s, axis_of(dir)) {
+        ParamDomain::Periodic { period, base, .. } => !told((period, base), range),
+        _ => false,
+    }
+}
+
+fn axis_of(dir: Dir) -> ParamAxis {
+    match dir {
+        Dir::U => ParamAxis::U,
+        Dir::V => ParamAxis::V,
+    }
+}
+
+/// The lines across a direction that a range passes, its ends included.
+struct Passed {
+    /// The lines, or for a range whose lines are not all told ([`long`]) those of the net's own
+    /// copy, the cut at its end with them: on each copy the two sides of a line are these, moved.
+    lines: Vec<f64>,
+    /// The range, or the net's own copy.
+    over: (f64, f64),
+    /// How many copies the range meets at most: one where the lines are all told.
+    times: f64,
+}
+
+impl Passed {
+    /// Of a range whose lines may lie `slip` off their places.
+    ///
+    /// Copies start a period apart, so an open range of the length `L` holds less than
+    /// `L / period + 1` places of the cut, and as many of each inner knot, and it meets less than
+    /// `L / period + 2` copies. A line's float is in the range only where its place is in the range
+    /// with `slip` added at each end.
+    fn over(s: &Surface, dir: Dir, (lo, hi): (f64, f64), slip: f64) -> Self {
+        let (a, b) = ends_too(Ivl::new(lo, hi));
+        let axis = axis_of(dir);
+        let period = patch::copies(s, axis).period();
+        let (true, Some(n), Some(period)) = (long(s, dir, (a, b)), patch::net_of(s), period) else {
+            return Self {
+                lines: rough(s, dir, a, b),
+                over: (lo, hi),
+                times: 1.0,
+            };
+        };
+        let (first, last) = n.knot_vector(axis).ends();
+        let length = Ivl::from(b) - Ivl::from(a) + Ivl::from(2.0 * slip);
+        Self {
+            lines: rough(s, dir, first, last.next_up()),
+            over: (first, last),
+            times: (length / Ivl::from(period) + Ivl::from(2.0)).hi,
+        }
+    }
+}
+
 /// A bound on the area between the two sides of all the lines that `face` passes ([`Slits`]), and
 /// the largest `|z - z0|` there. The faces, strips and caps close only with it.
 fn seams(face: Face<'_>, flux: Flux, slits: &Slits) -> Result<(Ivl, f64), MassError> {
@@ -3254,16 +3316,17 @@ fn seams(face: Face<'_>, flux: Flux, slits: &Slits) -> Result<(Ivl, f64), MassEr
         return Ok(whole);
     };
     let (mut area, mut widest) = (Ivl::from(0.0), [Ivl::from(0.0); 2]);
-    let lines = [(Dir::U, us), (Dir::V, vs)]
-        .map(|(dir, (lo, hi))| rough(s, dir, lo.next_down(), hi.next_up()));
-    let [lu, lv] = &lines;
-    for (k, (across, along, (lo, hi))) in [(lu, lv, vs), (lv, lu, us)].into_iter().enumerate() {
+    let passed =
+        [(Dir::U, us), (Dir::V, vs)].map(|(dir, x)| Passed::over(s, dir, x, of(slits.slips, dir)));
+    let [pu, pv] = &passed;
+    for (k, (across, along)) in [(pu, pv), (pv, pu)].into_iter().enumerate() {
         let dir = if k == 0 { Dir::U } else { Dir::V };
         let pad = of(slits.slips, dir);
+        let (lo, hi) = along.over;
         let mut ends = vec![lo];
-        ends.extend(along.iter().filter(|&&x| lo < x && x < hi));
+        ends.extend(along.lines.iter().filter(|&&x| lo < x && x < hi));
         ends.push(hi);
-        for &c in across {
+        for &c in &across.lines {
             let open = slits.at(s, dir, c);
             if pad == 0.0 && open == 0.0 {
                 continue;
@@ -3276,7 +3339,11 @@ fn seams(face: Face<'_>, flux: Flux, slits: &Slits) -> Result<(Ivl, f64), MassEr
             };
             for w in ends.windows(2) {
                 let [a, b] = *w else { continue };
-                let (x, y) = (padded(sides, pad), Ivl::new(a, b));
+                let (x, mut y) = (padded(sides, pad), Ivl::new(a, b));
+                if along.times != 1.0 {
+                    // The other copies' lines, moved to these, are a rounding off them.
+                    y = padded(y, slits.slips[0].max(slits.slips[1]));
+                }
                 let [fast, slow] = speeds(face, if k == 0 { [x, y] } else { [y, x] })?;
                 let (fast, slow) = if k == 0 { (fast, slow) } else { (slow, fast) };
                 let mut gap = Ivl::from(2.0 * pad) * fast;
@@ -3293,7 +3360,11 @@ fn seams(face: Face<'_>, flux: Flux, slits: &Slits) -> Result<(Ivl, f64), MassEr
     // Where a line along `u` meets one along `v`, the four-sided hole between the sides.
     let [gu, gv] = widest;
     let corner = cap_area(Ivl::from(2.0) * (gu + gv));
-    area = area + corner * Ivl::from((lu.len() * lv.len()) as f64);
+    area = area + corner * Ivl::from((pu.lines.len() * pv.lines.len()) as f64);
+    // Each line over each copy across it, where the lines above stand for those of all copies.
+    if (pu.times, pv.times) != (1.0, 1.0) {
+        area = area * Ivl::from(pu.times) * Ivl::from(pv.times);
+    }
     let far = (Ivl::from(reach(&far, flux)) + gu + gv).hi;
     Ok((area, far))
 }
@@ -4811,6 +4882,74 @@ mod tests {
         assert!(found >= f64::EPSILON * far, "{found}");
         // Exact copies near the net have none.
         assert_eq!(slip(&s, Dir::U, (-40.0, 70.0)), 0.0);
+    }
+
+    /// A net closed along `u`, out and back over a triangle, its period `last`, its last row `g` off
+    /// its first.
+    fn closed_net(last: f64, g: f64) -> Surface {
+        use scx_nurbs_surface::Net;
+        let points = [[0.0, 0.0], [0.7, 1.0], [1.4, 0.0], [g, 0.0]]
+            .iter()
+            .flat_map(|p| [0.0, 1.0].map(|z| [p[0], p[1], z * (1.0 + p[0])]))
+            .collect();
+        let u = KnotVector::new(1, vec![0.0, 0.0, 0.7, 1.5, last, last]).unwrap();
+        let v = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let net = NurbsSurface::new(u, v, Net::new(4, 2, points).unwrap(), None).unwrap();
+        Surface::Nurbs(std::sync::Arc::new(net.with_period(ParamAxis::U).unwrap()))
+    }
+
+    /// Over 64 periods and more the lines are not told one by one: a box so long is never read by
+    /// one patch, though it holds no knot of the net's own copy, and the count of the copies that
+    /// stands for its lines is no less than they are, and no more than a few above it.
+    #[test]
+    fn a_range_of_many_periods_counts_its_lines() {
+        let s = closed_net(2.2, 0.0);
+        for (lo, turns) in [(2.3, 64.0), (-0.1, 63.9), (6.6, 64.0), (-300.1, 200.3)] {
+            let hi = lo + turns * 2.2;
+            let slip = slip(&s, Dir::U, (lo, hi));
+            let passed = Passed::over(&s, Dir::U, (lo, hi), slip);
+            let far = long(&s, Dir::U, ends_too(Ivl::new(lo, hi)));
+            // Each line on its own, of the cut and of the two inner knots.
+            let (from, to) = ends_too(Ivl::new(lo, hi));
+            let places = (-400..400).flat_map(|m| [0.0, 0.7, 1.5].map(|k| k + f64::from(m) * 2.2));
+            let all = places.filter(|&c| from < c && c < to).count() as f64;
+            let counted = passed.lines.len() as f64 * passed.times;
+            assert!(all <= counted, "{lo} {turns}: {all} {counted}");
+            assert_eq!(far, turns > 63.95, "{lo} {turns}");
+            if far {
+                assert!(counted <= all + 9.0, "{lo} {turns}: {all} {counted}");
+                let u = Ivl::new(lo, hi.next_up());
+                assert!(crosses(&s, Dir::U, u), "{lo} {turns}");
+                assert!(patches(&s, u, Ivl::new(0.2, 0.3)).is_none());
+            }
+        }
+        // So far out that a float cannot count the copies, a walk over them would not end.
+        let far = 1.152_921_504_606_847e18;
+        assert!(crosses(&s, Dir::U, Ivl::new(far, far + 1024.0)));
+        assert_eq!(cuts(&s, Dir::U, (far, far + 1024.0)), f64::INFINITY);
+    }
+
+    /// A trim's end that rounds a float past the end of its face's range, a slit, is read on the
+    /// face's side of it as the end itself is.
+    #[test]
+    fn an_end_rounded_past_a_slit_is_read_on_the_side_of_its_face() {
+        let s = closed_net(2.2, 1e-9);
+        let slits = Slits {
+            range: Some([Ivl::new(0.0, 2.2), Ivl::new(0.0, 1.0)]),
+            ..Slits::NONE
+        };
+        let (below, on) = (Ivl::new(2.2_f64.next_down(), 2.2), Ivl::from(2.2));
+        let over = Ivl::from(2.2_f64.next_up());
+        assert_eq!(slits.read([on, on])[0], below);
+        assert_eq!(slits.read([over, on])[0], below);
+        let under = Ivl::from(0.0_f64.next_down());
+        assert_eq!(slits.read([under, under]), [Ivl::from(0.0); 2]);
+        // The last row is `1 + 1e-9` long, the first `1`.
+        let length = |x| image_length(&s, &slits, Point2::new(x, 0.0), Vec2::new(0.0, 1.0));
+        for x in [2.2, 2.2_f64.next_up()] {
+            assert!(length(x).unwrap().hi > 1.0 + 0.9e-9, "{x}");
+        }
+        assert!(length(0.0).unwrap().hi < 1.0 + 0.1e-9);
     }
 
     /// Two cells of a trim that ends on a line of a moved copy, to the bit: each is on one patch,
