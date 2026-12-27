@@ -2139,11 +2139,17 @@ impl<'a> Engine<'a, '_> {
     /// `int |D| (|C'| + |D'|) dt` with `D = S(pcurve) - C`; where `D` is smooth over the
     /// cell, also the ruled strip's flux integrated ([`Engine::ruled_part`]).
     fn strip(&mut self, cell: &mut Cell, face: usize, strip: usize) -> Result<(), MassError> {
-        let ends = self.runs(cell, (face, strip));
-        for _ in &ends {
-            self.charge(face, STRIP_ORDER)?;
-        }
+        let ends = self.charge_runs(cell, (face, strip))?;
         self.strip_runs(cell, (face, strip), &ends)
+    }
+
+    /// The runs of a strip's cell ([`Engine::runs`]), each charged.
+    fn charge_runs(&mut self, c: &Cell, at: (usize, usize)) -> Result<Vec<f64>, MassError> {
+        let ends = self.runs(c, at);
+        for _ in &ends {
+            self.charge(at.0, STRIP_ORDER)?;
+        }
+        Ok(ends)
     }
 
     /// Where the runs of a strip's cell end, the last at its own end. Between two joins the
@@ -3082,34 +3088,27 @@ fn build<'a, 'm>(
             }
         }
         for (j, ((si, a, b), done)) in strips.into_iter().zip(early).enumerate() {
+            let cell = Cell {
+                kind: Kind::Strip {
+                    face: fi,
+                    strip: si,
+                },
+                t0: a,
+                t1: b,
+                depth: 0,
+                value: done.unwrap_or(Ivl::whole()),
+                rem: 0.0,
+                split_t: true,
+            };
             if let Some(err) = failed.remove(&j) {
-                e.charge(fi, STRIP_ORDER)?;
+                e.charge_runs(&cell, (fi, si))?;
                 return Err(err);
             }
-            if let Some(value) = done {
-                e.charge(fi, STRIP_ORDER)?;
-                e.insert(Cell {
-                    kind: Kind::Strip {
-                        face: fi,
-                        strip: si,
-                    },
-                    t0: a,
-                    t1: b,
-                    depth: 0,
-                    value,
-                    rem: 0.0,
-                    split_t: true,
-                });
+            if done.is_some() {
+                e.charge_runs(&cell, (fi, si))?;
+                e.insert(cell);
             } else {
-                e.add(
-                    Kind::Strip {
-                        face: fi,
-                        strip: si,
-                    },
-                    a,
-                    b,
-                    0,
-                )?;
+                e.add(cell.kind, a, b, 0)?;
             }
         }
     }
@@ -4717,6 +4716,77 @@ mod tests {
         assert_eq!(at, vec![0.0, 0.3, 0.35, 0.6, 0.9, 1.0]);
         assert_eq!(within(&joins, 0.3, 0.6), &joins[3..5]);
         assert!(within(&joins, 0.3, 0.4).is_empty());
+    }
+
+    /// A strip beside its own piece, whose cells the start evaluates early, is charged what it
+    /// is charged alone: a series for each run about a moved pcurve's knots.
+    #[test]
+    fn a_strip_beside_its_piece_is_charged_for_its_runs() {
+        use scx_curve::{Chart, ChartKind, OnChart, ParamShift, shifted_nurbs};
+        use scx_num::extent1d::Extent1d;
+        use scx_nurbs::NurbsCurve;
+        use std::sync::Arc;
+        let b = block();
+        let (face, _) = body_weights(&b).into_iter().next().unwrap();
+        let Surface::Plane(p) = face.surface() else {
+            panic!("a block's face is a plane");
+        };
+        let chart = Chart::new(*p.frame(), Sense::Forward, ChartKind::Plane).unwrap();
+        let points = [(0.1, 0.1), (0.3, 0.2), (0.9, 0.8)].map(|(u, v)| {
+            let q = p.point(Point2::new(u, v));
+            [q.x, q.y, q.z]
+        });
+        let knots = KnotVector::new(1, vec![0.0, 0.0, 0.4, 1.0, 1.0]).unwrap();
+        let c = NurbsCurve::new(knots, points.to_vec(), None).unwrap();
+        let shift = ParamShift::try_affine(0.37, 0.3).unwrap();
+        let edge = Curve::Nurbs(Arc::new(shifted_nurbs(&c, shift).unwrap()));
+        let (over, line) = (
+            Extent1d::new(0.0, 1.0).unwrap(),
+            [Point2::new(0.1, 0.1), Point2::new(0.9, 0.8)],
+        );
+        let on = OnChart::new(Curve::Nurbs(Arc::new(c)), chart, over, line).unwrap();
+        let pcurve = Curve2::OnChart(Arc::new(on.reparametrized(shift).unwrap()));
+        let (lo, hi) = (shift.apply(0.0), shift.apply(1.0));
+        let used = |piece: bool, strip: bool| {
+            let piece = piece.then_some(Piece {
+                path: Path::Curve(&pcurve),
+                lo,
+                hi,
+                sign: 1.0,
+            });
+            let strip = strip.then_some(Strip {
+                pcurve: &pcurve,
+                edge: Target::Curve(&edge),
+                lo,
+                hi,
+                reach: 1.0,
+                sign: 1.0,
+            });
+            let set = Set {
+                faces: vec![FaceData {
+                    face,
+                    weight: 1.0,
+                    base: 0.0,
+                    pieces: piece.into_iter().collect(),
+                    strips: strip.into_iter().collect(),
+                    piece_joins: Vec::new(),
+                    strip_joins: Vec::new(),
+                    piece_brackets: Vec::new(),
+                }],
+                flux: Flux::z(-3.0),
+                caps: Ivl::from(0.0),
+                whole: Ivl::from(0.0),
+                corners: 0.0,
+                recharted: false,
+            };
+            let (mut budget, stop) = (Budget::unlimited(), Stop::new());
+            build(set, Meter::new(&mut budget, &stop), Start::Spans).unwrap();
+            budget.used()
+        };
+        let alone = used(false, true);
+        // more than one series for a column
+        assert!(alone > 2 * work(STRIP_ORDER), "{alone}");
+        assert_eq!(used(true, true), used(true, false) + alone);
     }
 
     /// A span across a trim's `C^1` joins (a quadratic's simple knots, its second
