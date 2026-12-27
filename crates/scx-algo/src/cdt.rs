@@ -685,27 +685,23 @@ fn hilbert_keys(p: &[Point2]) -> Vec<u32> {
             0
         }
     };
-    p.iter()
-        .map(|q| {
-            let (mut x, mut y) = (cell(q.x, lo.x, hi.x), cell(q.y, lo.y, hi.y));
-            let mut d = 0_u32;
-            let mut s = SIDE / 2;
-            while s > 0 {
-                let (rx, ry) = (u32::from(x & s > 0), u32::from(y & s > 0));
-                d += s * s * ((3 * rx) ^ ry);
-                // Rotate the quadrant.
-                if ry == 0 {
-                    if rx == 1 {
-                        x = SIDE - 1 - x;
-                        y = SIDE - 1 - y;
-                    }
-                    core::mem::swap(&mut x, &mut y);
-                }
-                s /= 2;
-            }
-            d
-        })
-        .collect()
+    let mut x: Vec<u32> = p.iter().map(|q| cell(q.x, lo.x, hi.x)).collect();
+    let mut y: Vec<u32> = p.iter().map(|q| cell(q.y, lo.y, hi.y)).collect();
+    let mut d = vec![0_u32; p.len()];
+    // perf: all points one level of the curve down, then the next level, with no branch: the
+    // compiler takes four points at a time.
+    for level in (0..SIDE.ilog2()).rev() {
+        for ((x, y), d) in x.iter_mut().zip(&mut y).zip(&mut d) {
+            let (rx, ry) = (*x >> level & 1, *y >> level & 1);
+            *d = *d << 2 | ((3 * rx) ^ ry);
+            // Rotate the quadrant: half a turn in the last one, then the axes swapped, in it
+            // and in the first.
+            let turn = if (rx, ry) == (1, 0) { SIDE - 1 } else { 0 };
+            let (a, b) = (*x ^ turn, *y ^ turn);
+            (*x, *y) = if ry == 0 { (b, a) } else { (a, b) };
+        }
+    }
+    d
 }
 
 #[derive(Clone)]
