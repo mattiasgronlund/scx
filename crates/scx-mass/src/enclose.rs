@@ -1903,7 +1903,8 @@ impl<'a> Engine<'a, '_> {
         }
         // A cell that ends on a net's line, or runs along one, passes it by its range's rounding
         // however far it is split: one formula reads it all, and `rim` holds what that leaves out.
-        // Not where a join may lie inside, at no float: the series is not of a smooth trim there.
+        // Not where a join may lie inside, at no float (`hidden`): `rim` is proved for a smooth trim.
+        // No test shows it: without it other cells are split, but no range was found to be wrong.
         let hidden = match (trace, p.path) {
             (Trace::Trim, Path::Curve(c)) => (on_u || on_v) && loose(c, t0, t1, n),
             _ => false,
