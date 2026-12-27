@@ -698,7 +698,10 @@ text that is proved. The results have the same bits as before.
   double-double phases. Tests cover it.
 - **How to run it again.** As in §4.0.
 
-TIME-SLOW-inverse
+- **Time.** MEASURED 2026-12-27, before and after the changes of 12-27, with the new last phase (§4.0), on a Ryzen 9
+  3900X, one core pinned. On the vendored worst cases, a call takes 19 to 23% less time on x86-64 and 18 to 22% less
+  on wasm32. `acos` has the slowest set: 12.5 to 9.7 µs on x86-64, and 46 to 36 µs on wasm32. Where the double-double
+  phases decide, the times are the same within 1% on x86-64 and 4% on wasm32.
 
 **12-26: `atan` and `atan2` have a fast path of their own**, in `angle.rs`, within `127 2^-68` relative.
 The bounds in the table above are of the functions in `inverse.rs`. `atan_rare` and `atan2_rare` there take over
