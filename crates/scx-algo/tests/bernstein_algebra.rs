@@ -199,7 +199,7 @@ fn wide_products_are_the_same_products_past_the_guard() {
     assert!(rng.poly(3, 3).elevate(MAX_DEGREE + 1, 3).is_err());
     // a degree far above the bound is refused, and nothing is counted or allocated for it
     assert!(rng.poly(0, 0).elevate(usize::MAX, 0).is_err());
-    assert!(rng.poly(3, 3).elevate_wide(1 << 40, 1 << 20).is_err());
+    assert!(rng.poly(3, 3).elevate_wide(1 << 30, 1 << 20).is_err());
     assert!(Bernstein2::new(MAX_DEGREE + 1, 0, vec![0.0; MAX_DEGREE + 2]).is_err());
     assert_eq!(
         cd.add(&rng.poly(3, 3)).unwrap().degrees(),
