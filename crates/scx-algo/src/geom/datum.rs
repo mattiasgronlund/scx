@@ -266,6 +266,7 @@ impl Line {
 /// can be all of its length. Let `s` be the sine of the angle between the axes. The rounding is
 /// at most 6.5e-16 for unit axes. Thus the function always accepts an `s` above 1.3e-15. It can
 /// also accept a smaller one, for example `X` and `(1, 1e-300, 0)`, which have no such rounding.
+/// It refuses an `s` below about 1e-308, where the numbers of `x × y` are below the normal range.
 ///
 /// A small `s` gives a normal with a large error: at most `asin(6.5e-16 / s)`. This is
 /// 6.5e-7 rad at 1e-9, 6.5e-4 rad at 1e-12, and it can be a right angle near the limit. The
@@ -955,10 +956,12 @@ pub fn plane_along_path(
             sum + *c
         }
     });
-    // the turns of a straight path are only rounding, and so is their sum
+    // the turns of a straight path are only rounding, and so is their sum; equal directions in a
+    // row are one direction, so a long straight part does not hide a small turn after it
     let rounding: f64 = directions
         .iter()
         .zip(directions.iter().skip(1))
+        .filter(|(a, b)| a != b)
         .map(|(a, b)| cross_rounding(**a, **b, 2 * HELD_UNIT + CROSS))
         .sum();
     if tilt_within(spanned.length(), ext, tol) || spanned.length() <= rounding {

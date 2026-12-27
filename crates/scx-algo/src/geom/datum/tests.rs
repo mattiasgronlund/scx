@@ -604,6 +604,18 @@ fn a_straight_path_turns_in_no_plane_at_the_finest_tolerance() {
     }
 }
 
+/// A straight part before a small turn, sampled many times, does not hide the turn.
+#[test]
+fn a_long_straight_part_does_not_hide_a_small_turn() {
+    let [a, b] = [1.0, 1.0 + 2e-14].map(|y| v(1.0, y, 0.0).normalized().expect("a direction"));
+    let plane = |straight: usize| {
+        let mut directions = vec![a; straight];
+        directions.push(b);
+        plane_along_path(ORIGIN, *a, &[], &directions, &finest()).expect("a turn")
+    };
+    assert_eq!(plane(32), plane(1));
+}
+
 #[test]
 fn centroid_of_two_points() {
     let c = centroid(&[ORIGIN, p(2.0, 4.0, 6.0)]).expect("two points");
