@@ -217,7 +217,10 @@ paths leave.
   - The proof has these bounds: `3 2^-70` for `exp_core`, `2^-69.2` for the series of `sinh`, and `2^-67` for the
     quotient of the two series. For `exp_m1` below `1/8`, all errors are together below 9/16 of the radius.
 
-  TIME-SLOW-exp
+  MEASURED 2026-12-27, before and after the changes of 12-27, with the new last phase (§4.0), on a Ryzen 9 3900X, one
+  core pinned. On the vendored worst cases of the functions of §4.1 and §4.2a, a call takes 17 to 23% less time on
+  x86-64 and 18 to 23% less on wasm32. `asinh` has the slowest set: 12.4 to 9.7 µs on x86-64, and 43 to 33 µs on
+  wasm32. Where only the double-double phase is necessary, the times are the same within 2% on x86-64.
 - **The last phase.** `accurate::sinh`, `accurate::cosh`, `accurate::tanh` and `accurate::exp_m1` take what the
   double-double phase leaves: 128 bits, and then 512. Its proof is in §4.0.
 - **What decides at the end of the ladder.** No result is a midpoint of two doubles (§5; for `exp_m1`, §4.2a), so
