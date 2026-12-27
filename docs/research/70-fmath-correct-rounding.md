@@ -71,6 +71,27 @@ receives (twice the bound, or more). "Seen" is the largest error a probe measure
 `scx_testkit::mp` on random and worst-case inputs, where one was run. All values are relative
 unless marked absolute.
 
+### 4.0 The proof of the slow paths
+
+**12-27: the last phase has a proof.** `big.rs`, `accurate.rs` and `dd.rs` now have the text of a version that is
+proved in Rattle (<https://github.com/anthropics/rattle>). The proof is in
+<https://github.com/mattiasgronlund/scx-profs>, tag `slow-1`: `proofs/fmath_big` and `proofs/fmath_base` for the
+numbers, `proofs/fmath_dd` for the rounding tests, and one folder `proofs/fmath_*_last` for each family of functions.
+The results have the same bits as before.
+
+- **What is proved of a last phase.** For each argument in its domain, it ends, without a panic and without an
+  overflow. The result is the rounding of a number within one part in `2^465` of the true value. So it is the nearest
+  double, but for a value that is so near a midpoint. A power that is a double or a midpoint is found exactly.
+- **What is not proved.** The last phases of `erfc` and `ln_gamma` keep their text of before. `unit2` has no proof.
+- **What changed.** Each closure of `ziv` is a function with a name, so that a promise can speak about it. The
+  reduction by the bits of `2/pi` (`reduce`) uses whole words. The division, the root and the multiplication of `Big`
+  have fewer steps. No constant of the last phases changed: `C`, the ladder and the series are those of before.
+- **Time.** MEASURED 2026-12-27 on a Ryzen 9 3900X, one core pinned. On the vendored worst cases, a call takes 14 to
+  27% less time than before on x86-64 and 15 to 41% less on wasm32, for each function that has these paths. The
+  slowest set is `acos`: 18.8 to 14.3 µs on x86-64 and 69.6 to 55.0 µs on wasm32.
+- **How to run it again.** In a checkout of that tag, `python3 proofs/compare.py --scx SCX` compares the two texts;
+  it needs only Python. `proofs/check.sh RATTLE` checks the proofs.
+
 ### 4.1 `exp`, `exp2`, `sinh`, `cosh`, `tanh`
 
 | path | bound | radius |
