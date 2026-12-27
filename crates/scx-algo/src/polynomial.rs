@@ -1260,8 +1260,7 @@ impl Bracket {
     /// The bracket shrunk to `x` (where `p` is `p`, its sign sure) and the next point with
     /// the step's length: Newton's from `x`, or, when that leaves the bracket, its midpoint
     /// (or, with an infinite end, twice the distance from the finite one: `true`, for such a
-    /// step says nothing of how near the root is). `None` when the step does not move `x`:
-    /// also for `x` at the finite end, where twice the distance is no distance.
+    /// step says nothing of how near the root is). `None` when Newton's step does not move `x`.
     fn step(&mut self, x: f64, p: f64, d: f64) -> Option<(f64, f64, bool)> {
         if (p > 0.0) == self.rising {
             self.b = x;
@@ -1275,21 +1274,25 @@ impl Bracket {
         }
         if !(next > self.a && next < self.b) {
             (next, outward) = self.halfway(x);
-            if outward && next == x {
-                return None;
-            }
         }
         Some((next, (next - x).abs(), outward))
     }
 
     /// The midpoint, or, with an infinite end, the point twice as far from the finite one
-    /// as `x` (and `true`).
+    /// as `x` (and `true`). An outer search can start at its finite end, or one unit in the
+    /// last place from it, where twice the distance rounds to `x`. Thus there is a least
+    /// distance, and the next point is always further out than `x`.
     fn halfway(&self, x: f64) -> (f64, bool) {
         if self.a.is_finite() && self.b.is_finite() {
             (self.a + 0.5 * (self.b - self.a), false)
         } else {
-            let end = if self.a.is_finite() { self.lo } else { self.hi };
-            (end + 2.0 * (x - end), true)
+            let (end, way) = if self.a.is_finite() {
+                (self.lo, 1.0)
+            } else {
+                (self.hi, -1.0)
+            };
+            let least = (4.0 * f64::EPSILON * x.abs()).max(f64::MIN_POSITIVE);
+            (end + way * (2.0 * (x - end).abs()).max(least), true)
         }
     }
 }
@@ -1422,18 +1425,31 @@ mod tests {
         assert_eq!(polish(&Poly::exact(c), bracket, x).to_bits(), a);
     }
 
-    // An outer start whose distance underflows is the sample itself, and twice the distance
-    // from it is no step: the search stayed there for all its steps.
+    // An outer start can round to the sample itself, or to one unit in the last place from it.
+    // Twice the distance from there rounds to the same point: the search stopped there, and
+    // gave 1 for the root 1.5.
     #[test]
-    fn a_search_at_its_finite_end_stops() {
-        let mut bracket = Bracket {
-            lo: 1.0,
-            hi: f64::INFINITY,
-            a: 1.0,
-            b: f64::INFINITY,
-            rising: true,
+    fn a_search_at_its_finite_end_goes_outwards() {
+        let c = Poly::exact([0.75, -2.0, 1.0]);
+        for lo in [1.0, 1.0_f64.next_down()] {
+            let bracket = Bracket {
+                lo,
+                hi: f64::INFINITY,
+                a: lo,
+                b: f64::INFINITY,
+                rising: true,
+            };
+            assert_eq!(polish(&c, bracket, 1.0), 1.5);
+        }
+        // The least distance is not 0 when the end is 0.
+        let bracket = Bracket {
+            lo: f64::NEG_INFINITY,
+            hi: 0.0,
+            a: f64::NEG_INFINITY,
+            b: 0.0,
+            rising: false,
         };
-        assert_eq!(bracket.step(1.0, -1.0, -1.0), None);
+        assert_eq!(polish(&Poly::exact([-4.0, 0.0, 1.0]), bracket, 0.0), -2.0);
     }
 
     // One root and a complex pair near 62, and a root by `1.3e20`: the bracket of the first
