@@ -163,8 +163,10 @@ pub(crate) fn told((period, base): (f64, f64), (lo, hi): (f64, f64)) -> bool {
 
 /// The spans of a closed net that have no float on one of its moved copies, each as that copy's float
 /// of both its knots, in `[lo, hi]`, and the two knots on the net's own copy. [`net_lines`] has one
-/// line for the two knots, or the cut alone where they round onto it, so no `near` that
-/// [`crate::patch::eval`] is asked for reads the span. Only spans up to `short` long are looked at.
+/// line for the two knots, or the cut alone where they round onto it. A span that no `near` of
+/// [`crate::patch::eval`] reads on a copy is one of these. The converse fails for the last span
+/// alone, where the last knot rounds to below the next copy's start: the floats between the two are
+/// read by its formula, and it is counted twice. Only spans up to `short` long are looked at.
 /// None where the lines are not all [`told`].
 pub(crate) fn lost_spans(
     s: &Surface,
@@ -191,10 +193,12 @@ pub(crate) fn lost_spans(
         if !told((period, base), (lo, hi)) {
             return out;
         }
-        // One more each way: the quotients round.
+        // A float on the end of a copy can be on the next copy too, one off. Near `2^52` periods the
+        // quotient and the start of the copy each round, by almost a copy together: two each way.
+        // `told` keeps `m` below `2^53`, so that `m + 1.0` is the next one.
         let (mut m, m1) = (
-            ((lo - base) / period).floor() - 1.0,
-            ((hi - base) / period).ceil() + 1.0,
+            ((lo - base) / period).floor() - 2.0,
+            ((hi - base) / period).ceil() + 2.0,
         );
         while m <= m1 {
             // As `own_copy` reads them: a knot that rounds past an end of its copy is on that end.
@@ -704,7 +708,48 @@ mod tests {
     use super::*;
     use scx_num::frame::{Frame, Sense};
     use scx_num::units::Length;
+    use scx_nurbs::KnotVector;
+    use scx_nurbs_surface::{Net, NurbsSurface};
     use scx_surface::Torus;
+
+    /// A net closed along `u`, with the knots `base`, `inner` and `last`.
+    fn closed(base: f64, inner: &[f64], last: f64) -> Surface {
+        let knots = [&[base, base], inner, &[last, last]].concat();
+        let n = knots.len() - 2;
+        let points = (0..n)
+            .flat_map(|i| [0.0, 1.0].map(|z| [(i % (n - 1)) as f64, 0.0, z]))
+            .collect();
+        let net = NurbsSurface::new(
+            KnotVector::new(1, knots).unwrap(),
+            KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap(),
+            Net::new(n, 2, points).unwrap(),
+            None,
+        );
+        let net = net.unwrap().with_period(ParamAxis::U).unwrap();
+        Surface::Nurbs(std::sync::Arc::new(net))
+    }
+
+    /// Far out the quotient and the copy's start each round. Here two copies near `-2^51.8` have
+    /// the span to the last knot on one float, and the lower one was not found. The walk still ends
+    /// as far out as a range is told.
+    #[test]
+    fn a_lost_span_is_found_however_far_out_its_copy_is() {
+        // `-0x1.2469ec9c0a5c6p+2`, `...c2p+2`, `...c1p+2`, and `-0x1.5cb7daad697c0p+4`.
+        let at = |bits| f64::from_bits(bits);
+        let (base, inner) = (at(0xc012_469e_c9c0_a5c6), at(0xc012_469e_c9c0_a5c2));
+        let (last, x) = (at(0xc012_469e_c9c0_a5c1), at(0xc035_cb7d_aad6_97c0));
+        let s = closed(base, &[inner], last);
+        assert_eq!(
+            lost_spans(&s, Dir::U, (x, x), 1e-9),
+            vec![(x, [base, inner]), (x, [inner, last]), (x, [inner, last])]
+        );
+        let s = closed(0.0, &[0.5, 0.5_f64.next_up()], 1.0);
+        let far = 4_503_599_627_370_495.0; // 2^52 - 1
+        for (lo, hi) in [(-far, 40.0 - far), (far - 40.0, far)] {
+            assert!(told((1.0, 0.0), (lo, hi)));
+            assert!(lost_spans(&s, Dir::U, (lo, hi), 1e-9).len() >= 40);
+        }
+    }
 
     /// The two zeros are one place, which keeps the rougher join whatever their order.
     #[test]

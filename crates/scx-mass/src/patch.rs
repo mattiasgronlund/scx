@@ -1023,11 +1023,14 @@ mod tests {
     }
 
     /// Each span of a closed net with knots a float or a few apart is read from some float of each
-    /// copy, or it is one that `lost_spans` gives on that copy, and never both.
+    /// copy, or it is one that `lost_spans` gives on that copy. The last span can be both, which
+    /// only counts it twice: where the last knot rounds to a float below the next copy's start, the
+    /// floats from there to that start are read at the last knot.
     #[test]
     fn a_span_that_no_float_of_a_copy_reads_is_a_lost_one() {
         use crate::breaks::{Dir, lost_spans};
         let up = |x: f64, n: u32| (0..n).fold(x, |x, _| x.next_up());
+        let short = f64::from_bits(0x3f9a_9115_c5d6_1b23);
         let nets = [
             (0.0, 1.0, vec![0.625, up(0.625, 1), 1.0_f64.next_down()]),
             (
@@ -1045,8 +1048,10 @@ mod tests {
                 5.7,
                 vec![5.0_f64.next_up(), 5.3, up(5.3, 1), 5.7_f64.next_down()],
             ),
+            // Its last span is both on the copy -101. `0x1.a9115c5d61b23p-6`.
+            (0.0, short, vec![short.next_down()]),
         ];
-        let (mut lost, mut read) = (0, 0);
+        let (mut lost, mut read, mut both) = (0, 0, Vec::new());
         for (first, last, inner) in nets {
             let knots = [vec![first, first], inner, vec![last, last]].concat();
             let n = knots.len() - 2;
@@ -1076,20 +1081,27 @@ mod tests {
                         for _ in 0..200 {
                             let (_, own) = own_copy(d, &knots, Ser::<2>::lift(x), x);
                             let on = f64::from(m) == copy_of(period, [first, last], x);
-                            found |= on && w[0] <= own && own < w[1];
+                            let within = own < w[1] || (own == last && w[1] == last);
+                            found |= on && w[0] <= own && within;
                             x = x.next_up();
                         }
                     }
-                    let gone = lost_spans(&s, Dir::U, (first + at - 1.0, last + at + 1.0), 1e-9);
-                    let gone = gone
-                        .iter()
-                        .any(|&(c, span)| span == [w[0], w[1]] && (c - (w[0] + at)).abs() < 0.1);
-                    assert_ne!(found, gone, "{w:?} on copy {m}");
+                    let about = (first + at - period, last + at + period);
+                    let gone = lost_spans(&s, Dir::U, about, 1e-9);
+                    let gone = gone.iter().any(|&(c, span)| {
+                        span == [w[0], w[1]] && (c - (w[0] + at)).abs() < 0.1 * period
+                    });
+                    assert!(found || gone, "{w:?} on copy {m}");
+                    if found && gone {
+                        assert_eq!(w[1], last, "{w:?} on copy {m}");
+                        both.push((last, m));
+                    }
                     (lost, read) = (lost + u32::from(gone), read + u32::from(found));
                 }
             }
         }
         assert!(lost > 20 && read > 100, "{lost} {read}");
+        assert!(both.contains(&(short, -101)), "{both:?}");
     }
 
     /// The copy that `x` is on.

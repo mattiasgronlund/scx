@@ -3218,18 +3218,16 @@ impl Slits {
             })));
         }
         let apart = Ivl::from(2.0 * slip) * fast + Ivl::from(open);
+        // `fast` has only the spans on either side: `way` is a lost span's own part.
         match self.lost(s, dir, c, y) {
             None => apart.hi,
-            Some((way, _)) => (apart + way).hi,
+            Some(l) => (apart + l.way).hi,
         }
     }
 
-    /// How far the surface moves over the spans across `dir` that have no float but `c`
-    /// ([`lost_spans`]), and their area, at most, over the other parameter's range `y`. No cell
-    /// reads them, so the two sides of the line `c` are this far apart: nothing where the net only
-    /// has two knots near each other, and the height of a wall that stands over them. `None` where
-    /// there are none.
-    fn lost(&self, s: &Surface, dir: Dir, c: f64, y: Ivl) -> Option<(Ivl, Ivl)> {
+    /// What the spans across `dir` that have no float but `c` ([`lost_spans`]) are at most over the
+    /// other parameter's range `y`. `None` where there are none.
+    fn lost(&self, s: &Surface, dir: Dir, c: f64, y: Ivl) -> Option<Lost> {
         let lost = |dir, x: Ivl| lost_spans(s, dir, (x.lo, x.hi), 2.0 * of(self.slips, dir));
         let across = lost(dir, Ivl::from(c));
         if across.is_empty() {
@@ -3243,7 +3241,11 @@ impl Slits {
             Dir::U => (Dir::V, self.slips[1]),
             Dir::V => (Dir::U, self.slips[0]),
         };
-        let unread = Some((Ivl::whole(), Ivl::whole()));
+        let unread = Some(Lost {
+            way: Ivl::whole(),
+            area: Ivl::whole(),
+            along: Ivl::whole(),
+        });
         let (u, v) = turned(Ivl::from(c), y);
         let Some(parts) = patches(s, u, v) else {
             return unread;
@@ -3261,7 +3263,7 @@ impl Slits {
         let own = |[a, b]: [f64; 2]| (Ivl::new(a, b), a);
         along.extend(lost(other, y).into_iter().map(|(_, span)| own(span)));
         let length = |x: Ivl| Ivl::from(x.hi) - Ivl::from(x.lo);
-        let (mut way, mut area) = (Ivl::from(0.0), Ivl::from(0.0));
+        let (mut way, mut area, mut slowest) = (Ivl::from(0.0), Ivl::from(0.0), Ivl::from(0.0));
         for (_, span) in across {
             let (x, at) = own(span);
             let mut fastest = Ivl::from(0.0);
@@ -3281,11 +3283,16 @@ impl Slits {
                     Dir::V => (speeds.1, speeds.0),
                 };
                 fastest = fastest.hull(fast);
+                slowest = slowest.hull(slow);
                 area = area + length(x) * fast * slow * length(y);
             }
             way = way + length(x) * fastest;
         }
-        Some((way, area))
+        Some(Lost {
+            way,
+            area,
+            along: slowest,
+        })
     }
 
     /// The ranges `cover` of a face's loops with their joins, `(lo, hi)` along `u` and along `v`.
@@ -3310,6 +3317,18 @@ impl Slits {
             open
         }
     }
+}
+
+/// Bounds of the spans that have no float but one line's ([`Slits::lost`]).
+#[derive(Clone, Copy, Debug)]
+struct Lost {
+    /// How far the surface moves over them. No cell reads them, so the two sides of the line are
+    /// this far apart: a rounding where the net only has two knots near each other, and the height
+    /// of a wall that stands over them.
+    way: Ivl,
+    area: Ivl,
+    /// The surface's speed along the line: its rows there are these spans' ends.
+    along: Ivl,
 }
 
 /// The one of `[along u, along v]` that is along `dir`.
@@ -3434,20 +3453,12 @@ fn seams(face: Face<'_>, flux: Flux, slits: &Slits) -> Result<(Ivl, f64), MassEr
                     y = padded(y, slits.slips[0].max(slits.slips[1]));
                 }
                 let [fast, slow] = speeds(face, if k == 0 { [x, y] } else { [y, x] })?;
-                let (fast, slow) = if k == 0 { (fast, slow) } else { (slow, fast) };
-                let mut gap = Ivl::from(2.0 * pad) * fast;
-                if open != 0.0 {
-                    gap = gap + Ivl::from(open);
-                }
-                area = area + gap * slow * (Ivl::from(b) - Ivl::from(a));
-                // The surface over the spans that no cell reads. Where `c` stands for the lines of
-                // all copies, the short span is beside it, and `speeds` has read it.
-                if across.times == 1.0
-                    && let Some((way, wall)) = slits.lost(s, dir, c, Ivl::new(a, b))
-                {
-                    area = area + wall;
-                    gap = gap + way;
-                }
+                let speeds = if k == 0 { [fast, slow] } else { [slow, fast] };
+                // Also where `c` stands for the lines of all copies: the first span past the cut
+                // can be one that no cell reads.
+                let lost = slits.lost(s, dir, c, Ivl::new(a, b));
+                let (gap, between) = sides_area((pad, open), speeds, lost, (a, b));
+                area = area + between;
                 if let Some(w) = widest.get_mut(k) {
                     *w = w.hull(gap);
                 }
@@ -3464,6 +3475,29 @@ fn seams(face: Face<'_>, flux: Flux, slits: &Slits) -> Result<(Ivl, f64), MassEr
     }
     let far = (Ivl::from(reach(&far, flux)) + gu + gv).hi;
     Ok((area, far))
+}
+
+/// How far apart the two sides of a line are over `(a, b)` along it, at most, and the area between
+/// them. The line's float is `pad` off its place, and the line is a cut `open` by that much. The
+/// speeds are those of the spans on either side, across the line and along it.
+///
+/// Of the spans `lost` on the line, `speeds` has none. An open cut beside one starts at its end
+/// row, which can be longer than the rows that `speeds` has.
+fn sides_area(
+    (pad, open): (f64, f64),
+    [fast, slow]: [Ivl; 2],
+    lost: Option<Lost>,
+    (a, b): (f64, f64),
+) -> (Ivl, Ivl) {
+    let mut gap = Ivl::from(2.0 * pad) * fast;
+    if open != 0.0 {
+        gap = gap + Ivl::from(open);
+    }
+    let length = Ivl::from(b) - Ivl::from(a);
+    match lost {
+        None => (gap, gap * slow * length),
+        Some(l) => (gap + l.way, gap * slow.hull(l.along) * length + l.area),
+    }
 }
 
 /// The largest speeds of `face`'s surface along `u` and `v` over the box `[u] x [v]`, the formula
@@ -5083,7 +5117,46 @@ mod tests {
             let y = Ivl::new(1.5_f64.next_down(), 1.5_f64.next_up());
             slits.lost(&s, Dir::U, 1.5, y).unwrap()
         };
-        assert!(area(0.0).0.hi < 1e-13 && area(3.0).0.hi >= 3.0);
+        assert!(area(0.0).way.hi < 1e-13 && area(3.0).way.hi >= 3.0);
+    }
+
+    /// An open cut beside a lost span is as long as that span's end row, here six times as long as
+    /// the rows that the cells read on either side of the cut.
+    #[test]
+    fn an_open_cut_beside_a_lost_span_has_the_length_of_its_end_row() {
+        use scx_nurbs_surface::Net;
+        // Closed to 5e-9: the last row is `6 h` long, and the others are `h`.
+        let h = 1e-9;
+        let points = [(0.0, h), (1.0, h), (0.0, h), (0.0, 6.0 * h)]
+            .iter()
+            .flat_map(|&(x, y)| [[x, 0.0, 0.0], [x, y, 0.0]])
+            .collect();
+        let u = vec![0.0, 0.0, 0.5, 1.0_f64.next_down(), 1.0, 1.0];
+        let u = KnotVector::new(1, u).unwrap();
+        let v = KnotVector::new(1, vec![0.0, 0.0, h, h]).unwrap();
+        let net = NurbsSurface::new(u, v, Net::new(4, 2, points).unwrap(), None).unwrap();
+        let net = net.with_stated_period(ParamAxis::U).unwrap();
+        let s = Surface::Nurbs(std::sync::Arc::new(net));
+        let (y, open) = (Ivl::new(0.0, h), 5.0 * h);
+        let slits = Slits {
+            slips: [slip(&s, Dir::U, (1.6, 2.4)), 0.0],
+            open: [open, 0.0],
+            ..Slits::NONE
+        };
+        let beside = Ivl::new(2.0_f64.next_down(), 2.0_f64.next_up());
+        let mut speeds = [Ivl::from(0.0); 2];
+        for q in patches(&s, beside, y).unwrap() {
+            let (u, v) = (Ser::<SMALL>::var_t(beside, 1), Ser::var_s(y, 1));
+            let p = patch::eval(&s, &u, &v, q.near()).unwrap();
+            speeds[0] = speeds[0].hull(norm(p.map(|c| c.at(1, 0))));
+            speeds[1] = speeds[1].hull(norm(p.map(|c| c.at(0, 1))));
+        }
+        assert!(speeds[1].hi < 1.01, "{speeds:?}");
+        let lost = slits.lost(&s, Dir::U, 2.0, y);
+        let wall = lost.unwrap().area.hi;
+        let (gap, area) = sides_area((slits.slips[0], open), speeds, lost, (0.0, h));
+        assert!(gap.hi >= 2.0 * open, "{gap:?}");
+        assert!(area.hi - wall >= open * 5.99 * h, "{area:?} {wall}");
     }
 
     /// A trim's end that rounds a float past the end of its face's range, a slit, is read on the
