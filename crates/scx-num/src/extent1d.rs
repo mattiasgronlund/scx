@@ -805,8 +805,12 @@ impl Extent1d {
 
     /// The copy of `v` within `tol` of the interval, by its exact distances from the ends: `map`,
     /// a place of `v` whole periods `turn` away, or the copy one period to either side of it.
+    /// The place is in `min - tol..=max + tol`, also where the exact copy rounds past it.
     fn copy_held(&self, v: f64, turn: f64, map: f64, tol: f64) -> Option<f64> {
         let count = ((map - v) / turn).round();
+        let (low, high) = (self.min - tol, self.max + tol);
+        // not `clamp`: that panics for ends out of order
+        let copy = |count: f64| fma(count, turn, v).max(low).min(high);
         let held = |count: f64| {
             let (whole, rest) = two_prod(count, turn);
             let (at, lost) = two_sum(v, whole);
@@ -815,13 +819,13 @@ impl Extent1d {
         };
         if held(count) {
             // `wrap` can leave its place a little past the limit it was told by
-            let inside = map >= self.min - tol && map <= self.max + tol;
-            return Some(if inside { map } else { fma(count, turn, v) });
+            let inside = map >= low && map <= high;
+            return Some(if inside { map } else { copy(count) });
         }
         [count - 1.0, count + 1.0]
             .into_iter()
             .find(|&k| held(k))
-            .map(|k| fma(k, turn, v))
+            .map(copy)
     }
 
     /// True when the interval covers a whole period (`IsClosed`).
@@ -1133,6 +1137,14 @@ mod tests {
                 true,
             ),
             (3.0, 4.0, 2.225_073_858_507_201e-308, 1e-6, 1e-161, true),
+            (
+                0.233_540_937_912_579_74,
+                0.250_000_000_000_000_33,
+                2.573_293_455_267_774_4e-41,
+                0.050_000_000_000_000_07,
+                2.775_557_561_562_891_4e-17,
+                true,
+            ),
             (10.0, 10.0, -1.0, 1e-12, 1.234_56e-61, false),
             (
                 -134.508_972_803_262,
