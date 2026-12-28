@@ -99,10 +99,10 @@ pub(crate) fn net_lines(s: &Surface, dir: Dir, (lo, hi): (f64, f64), which: Line
         Lines::Cells => lo <= x && x <= hi,
         Lines::Breaks | Lines::Inner => lo < x && x < hi,
     };
+    let kept = |k: f64| which != Lines::Inner || (first < k && k < last);
     let mut out: Vec<f64> = Vec::new();
     for &k in knots {
-        let kept = which != Lines::Inner || (first < k && k < last);
-        if kept && within(k) && out.last().is_none_or(|&l| l < k) {
+        if kept(k) && within(k) && out.last().is_none_or(|&l| l < k) {
             out.push(k);
         }
     }
@@ -124,16 +124,23 @@ pub(crate) fn net_lines(s: &Surface, dir: Dir, (lo, hi): (f64, f64), which: Line
     while m <= m1 {
         if m != 0.0 {
             let at = m * period;
+            // The copy's ends as `own_copy` reads them: `last + at` can be a float below the next
+            // copy's start, with an inner knot on it. The span before that knot ends there.
+            let (from, to) = (
+                patch::copy_start(period, [base, last], m),
+                patch::copy_start(period, [base, last], m + 1.0),
+            );
             // A copy above the net's keeps its last end knot, one below its first: the end
             // knot toward the net is the neighbour copy's.
             let on_copy = |x: f64| match which {
-                Lines::Inner => first + at < x && x < last + at,
+                Lines::Inner => from.min(first + at) < x && x < to.max(last + at),
                 Lines::Breaks | Lines::Cells if m > 0.0 => first + at < x && x <= last + at,
                 Lines::Breaks | Lines::Cells => first + at <= x && x < last + at,
             };
             out.extend(
                 knots
                     .iter()
+                    .filter(|&&k| kept(k))
                     .map(|&k| k + at)
                     .filter(|&x| on_copy(x) && within(x)),
             );

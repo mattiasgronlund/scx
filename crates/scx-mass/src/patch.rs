@@ -1031,6 +1031,7 @@ mod tests {
         use crate::breaks::{Dir, lost_spans};
         let up = |x: f64, n: u32| (0..n).fold(x, |x, _| x.next_up());
         let short = f64::from_bits(0x3f9a_9115_c5d6_1b23);
+        let long = 1.787_041_915_789_577_2;
         let nets = [
             (0.0, 1.0, vec![0.625, up(0.625, 1), 1.0_f64.next_down()]),
             (
@@ -1050,6 +1051,8 @@ mod tests {
             ),
             // Its last span is both on the copy -101. `0x1.a9115c5d61b23p-6`.
             (0.0, short, vec![short.next_down()]),
+            // Also on the copy 50, with a span of one float before it.
+            (0.0, long, vec![0.5, long - 2e-14, long.next_down()]),
         ];
         let (mut lost, mut read, mut both) = (0, 0, Vec::new());
         for (first, last, inner) in nets {
@@ -1071,22 +1074,29 @@ mod tests {
             let s = Surface::Nurbs(Arc::new(net));
             let d = copies(&s, ParamAxis::U);
             let period = d.period().unwrap();
-            for m in [-900, -101, -2, -1, 0, 1, 2, 3, 100, 1000] {
+            for m in [-900, -101, -2, -1, 0, 1, 2, 3, 50, 100, 1000] {
                 let at = f64::from(m) * period;
                 for w in knots.windows(2).filter(|w| w[0] < w[1]) {
                     // The floats about both ends of the span.
                     let mut found = false;
+                    let about = (first + at - period, last + at + period);
+                    let lines = crate::enclose::rough_lines(&s, about.0, about.1);
                     for k in [w[0], w[1]] {
                         let mut x = (0..100).fold(k + at, |x, _| x.next_down());
+                        let mut before = None;
                         for _ in 0..200 {
                             let (_, own) = own_copy(d, &knots, Ser::<2>::lift(x), x);
-                            let on = f64::from(m) == copy_of(period, [first, last], x);
+                            let copy = copy_of(period, [first, last], x);
                             let within = own < w[1] || (own == last && w[1] == last);
-                            found |= on && w[0] <= own && within;
+                            found |= f64::from(m) == copy && w[0] <= own && within;
+                            // The next float is read by another formula at a line alone.
+                            let span = knots.partition_point(|&k| k <= own && k < last);
+                            let turns = before.is_some_and(|b| b != (copy, span));
+                            assert!(!turns || lines.contains(&x), "{x:e} {knots:?}");
+                            before = Some((copy, span));
                             x = x.next_up();
                         }
                     }
-                    let about = (first + at - period, last + at + period);
                     let gone = lost_spans(&s, Dir::U, about, 1e-9);
                     let gone = gone.iter().any(|&(c, span)| {
                         span == [w[0], w[1]] && (c - (w[0] + at)).abs() < 0.1 * period

@@ -3171,12 +3171,16 @@ impl Slits {
     /// What the surface steps by at the lines that the box `[u] x [v]` meets, along `u` and along
     /// `v`: a line on its end counts, as the surface there is read from either side. Exactly zero
     /// where the two sides of each line meet.
+    ///
+    /// So does a line within a slip of an end: two lines can be a float apart, as the last knots of
+    /// a copy and the cut can. Of two cells that end on the one, each has the steps of both.
     fn met(&self, s: &Surface, [u, v]: [Ivl; 2]) -> [f64; 2] {
         [(Dir::U, u, v), (Dir::V, v, u)].map(|(dir, x, y)| {
             if of(self.slips, dir) == 0.0 && of(self.open, dir) == 0.0 {
                 return 0.0;
             }
-            let passed = Passed::over(s, dir, (x.lo, x.hi), of(self.slips, dir));
+            let near = padded(x, of(self.slips, dir));
+            let passed = Passed::over(s, dir, (near.lo, near.hi), of(self.slips, dir));
             let gaps = passed.lines.iter().map(|&c| self.apart(s, dir, c, y));
             let sum = gaps.fold(0.0, |sum, g| if g == 0.0 { sum } else { up(sum + g) });
             if passed.times == 1.0 || sum == 0.0 {
@@ -3195,6 +3199,7 @@ impl Slits {
         if slip == 0.0 {
             return open;
         }
+        // Two parts, cut at `c`: the first is read from the float below it, by the span before it.
         let sides = Ivl::new(c.next_down(), c.next_up());
         let turned = |x: Ivl, y: Ivl| match dir {
             Dir::U => (x, y),
@@ -3384,7 +3389,8 @@ impl Passed {
         let period = patch::copies(s, axis).period();
         let (true, Some(n), Some(period)) = (long(s, dir, (a, b)), patch::net_of(s), period) else {
             let mut lines = rough(s, dir, a, b);
-            // A line with a lost span on it can be the end of a copy that rounds, which is not told.
+            // `rough` should have each line with a lost span on it, but its walk over the copies ends
+            // sooner than that of `lost_spans`, and a span without its line is in no bound.
             for (c, _) in lost_spans(s, dir, (lo, hi), 2.0 * slip) {
                 let at = lines.partition_point(|&x| x < c);
                 if lines.get(at) != Some(&c) {
@@ -5118,6 +5124,53 @@ mod tests {
             slits.lost(&s, Dir::U, 1.5, y).unwrap()
         };
         assert!(area(0.0).way.hi < 1e-13 && area(3.0).way.hi >= 3.0);
+    }
+
+    /// A last knot that rounds to a float below the next copy's start, and an inner knot with it: the
+    /// float is a line, where the span before it ends. The two sides of the cut were read there by
+    /// the last span alone, and the steep span before was in no step.
+    #[test]
+    fn the_span_before_a_lost_last_span_is_read() {
+        use scx_nurbs_surface::Net;
+        let last = 1.787_041_915_789_577_2_f64;
+        let k = last.next_down();
+        let (x0, c) = (50.0 * last + last, 51.0 * last);
+        assert_eq!((k + 50.0 * last, x0.next_up()), (x0, c));
+        let y = Ivl::new(0.25, 0.75);
+        // The steep span before `k`: some floats of the copy long, or one.
+        for long in [2e-14, 1e-10] {
+            let knots = vec![0.0, 0.0, 0.5, k - long, k, last, last];
+            let points = [0.0, 0.0, 1.0, 0.0, 0.0]
+                .iter()
+                .flat_map(|&x| [[x, 0.0, 0.0], [x, 0.0, 1.0]])
+                .collect();
+            let v = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+            let u = KnotVector::new(1, knots).unwrap();
+            let net = NurbsSurface::new(u, v, Net::new(5, 2, points).unwrap(), None).unwrap();
+            let net = net.with_period(ParamAxis::U).unwrap();
+            let s = Surface::Nurbs(std::sync::Arc::new(net));
+            let range = (89.4, 91.6);
+            assert!(!lost_spans(&s, Dir::U, range, 1e-15).is_empty());
+            let slits = Slits {
+                slips: [slip(&s, Dir::U, range), 0.0],
+                ..Slits::NONE
+            };
+            // The cut is a quarter of a float past the place of `k`, where the steep span ends.
+            let steep = 0.25 * (c - x0) / long;
+            let from = (k - 0.5 * long) + 50.0 * last;
+            // Over the cut, and each of two cells that end on it.
+            for u in [(from, 91.6), (from, c), (c, 91.6)].map(|(a, b)| Ivl::new(a, b)) {
+                assert!(slits.met(&s, [u, y])[0] >= steep, "{long:e} {u:?}");
+            }
+            let parts = patches(&s, Ivl::new(x0 - 0.1, 91.6), y).unwrap();
+            let fast = |q: &Patch| {
+                let (u, v) = (Ser::<SMALL>::var_t(q.u, 1), Ser::var_s(y, 1));
+                let p = patch::eval(&s, &u, &v, q.near()).unwrap();
+                norm(p.map(|c| c.at(1, 0))).hi
+            };
+            let speeds: Vec<(Ivl, f64)> = parts.iter().map(|q| (q.u, fast(q))).collect();
+            assert!(speeds.iter().any(|s| s.1 > 0.9 / long), "{speeds:?}");
+        }
     }
 
     /// An open cut beside a lost span is as long as that span's end row, here six times as long as
