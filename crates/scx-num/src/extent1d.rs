@@ -99,7 +99,7 @@
 //!   ported (they do not change results). The destructor's "undefined" sentinel has
 //!   no Rust counterpart (a dropped value cannot be used), nor has `AssertDefined`.
 
-use crate::eft::{fma, two_sum};
+use crate::eft::{fma, two_prod, two_sum};
 use crate::error::{Invalid, NumError, Result};
 use crate::math::{EFF_ZERO, EFF_ZERO_DEG};
 use crate::tol::{are_same, are_same_to_tol};
@@ -748,10 +748,23 @@ impl Extent1d {
             map = wrap(lo, hi, period.abs(), v);
         }
 
-        contained = map > self.min - zero && map < self.max + zero;
-
+        // Within some roundings of a limit, or of the start's limit one period up, the rounded
+        // place does not tell: the exact distances of `v`'s copies do.
+        let near = 2.0 * EFF_ZERO + 4.0 * f64::EPSILON * (self.min.abs() + self.max.abs() + zero);
+        let limits = [self.min - zero, self.max + zero, hi - zero];
+        let close = limits.iter().any(|limit| (map - limit).abs() <= near);
         let mut kept_down = false;
-        if !contained && are_same_to_tol(map, hi, zero) {
+        if close {
+            if let Some(copy) = self.copy_held(v, period.abs(), map, zero) {
+                contained = true;
+                kept_down = copy != map;
+                map = copy;
+            }
+        } else {
+            contained = map > self.min - zero && map < self.max + zero;
+        }
+
+        if !contained && !close && are_same_to_tol(map, hi, zero) {
             // a period down, kept where it lies in the interval; the C++ sets it to the
             // start instead (WR-509, #1518; tangency-labs/smlib#46)
             let down = map - period;
@@ -790,6 +803,25 @@ impl Extent1d {
             dist_to_min,
             dist_to_max,
         }
+    }
+
+    /// The copy of `v` within `tol` of the interval, by its exact distances from the ends: `map`,
+    /// a place of `v` whole periods `turn` away, or the copy one period to either side of it.
+    fn copy_held(&self, v: f64, turn: f64, map: f64, tol: f64) -> Option<f64> {
+        let count = ((map - v) / turn).round();
+        let held = |count: f64| {
+            let (whole, rest) = two_prod(count, turn);
+            let (at, lost) = two_sum(v, whole);
+            let past = |end: f64| (at - end) + (lost + rest);
+            past(self.min) >= -tol && past(self.max) <= tol
+        };
+        if held(count) {
+            return Some(map);
+        }
+        [count - 1.0, count + 1.0]
+            .into_iter()
+            .find(|&k| held(k))
+            .map(|k| fma(k, turn, v))
     }
 
     /// True when the interval covers a whole period (`IsClosed`).
@@ -833,9 +865,12 @@ fn wrap(min: f64, max: f64, turn: f64, v: f64) -> f64 {
     // The product of the count and the period rounds, and `period` is not quite `turn`: both
     // grow with the count. Worked out from the value as it was given with one rounding, the
     // place is right to the last bit. `v` keeps the bits it has where they agree.
-    let place = fma(((v - far) / turn).round(), turn, far);
-    if (v - place).abs() > EFF_ZERO {
-        v = place;
+    // perf: up to two periods out at sizes to 512 they always agree, which is most calls.
+    if !(far.abs() <= 512.0 && v.abs() <= 512.0 && (v - far).abs() <= 2.5 * turn) {
+        let place = fma(((v - far) / turn).round(), turn, far);
+        if (v - place).abs() > EFF_ZERO {
+            v = place;
+        }
     }
     // Near `2^52` periods out, the count rounds by a period or more, and `v` can still be
     // outside. The place then comes from the remainder.
@@ -1046,6 +1081,61 @@ mod tests {
         assert!(!e.contains_periodic_value(v, 1.0, 1e-9).contained);
         let held = e.contains_periodic_value(v, 1.0, 1e-7);
         assert!(held.contained && held.periodic_value == 1_023.600_000_056_787_4);
+    }
+
+    /// Where `min - tol` rounds to `min`, a copy on or beside an end is told by its exact distance;
+    /// so is the copy a period over, where the first is at the other end. The answers are worked
+    /// out in fractions.
+    #[test]
+    fn a_copy_beside_an_end_is_told_by_its_exact_distance() {
+        for (lo, hi, v, period, tol, contained) in [
+            (
+                100_000_000.1,
+                100_000_000.2,
+                100_000_000.07,
+                0.01,
+                1e-9,
+                true,
+            ),
+            (
+                -4_338_114.011_467_238,
+                -4_338_108.179_890_603,
+                -4_337_525.400_529_412,
+                17.836_695_085_682_667,
+                1.36e-9,
+                true,
+            ),
+            (
+                -375.360_919_331_322_07,
+                -367.820_360_908_470_04,
+                -4.923_217_344_599_85,
+                8.064_380_968_086_004,
+                1.7e-14,
+                true,
+            ),
+            (
+                -161_643.008_717_303_3,
+                -161_519.105_321_444_5,
+                -173_537.734_719_746_46,
+                123.903_395_858_782_74,
+                4.396_709_863_455_804_4e-13,
+                true,
+            ),
+            (3.0, 4.0, 2.225_073_858_507_201e-308, 1e-6, 1e-161, true),
+            (10.0, 10.0, -1.0, 1e-12, 1.234_56e-61, false),
+            (
+                -134.508_972_803_262,
+                -134.508_972_803_262,
+                -1_133.710_700_324_109_7,
+                999.201_727_520_847_7,
+                8.446_018_552_361_512e-16,
+                false,
+            ),
+        ] {
+            let e = Extent1d::new(lo, hi).unwrap();
+            let c = e.contains_periodic_value(v, period, tol);
+            assert_eq!(c.contained, contained, "{v} by {period} in [{lo}, {hi}]");
+        }
     }
 
     /// The place in the period is that of the value as given: near `2^52` periods out the count's
