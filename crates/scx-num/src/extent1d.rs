@@ -1186,6 +1186,18 @@ mod tests {
         }
     }
 
+    /// A value past the tolerance by less than the last bit of `max + tol` is contained. This is
+    /// intended: the limit rounds up to the value, and `contains_value` reads it the same way.
+    #[test]
+    fn a_value_past_a_tolerance_below_the_last_bit_is_contained() {
+        let unit = Extent1d::new(0.0, 1.0).unwrap();
+        let v = 1.0 + f64::EPSILON;
+        let c = unit.contains_periodic_value(v, 4.0, 0.75 * f64::EPSILON);
+        assert!(c.contained && c.periodic_value == v);
+        let c = unit.contains_periodic_value(v, 4.0, 0.25 * f64::EPSILON);
+        assert!(!c.contained);
+    }
+
     /// The place in the period is that of the value as given: near `2^52` periods out the count's
     /// product loses it, and a value counted on from there is in the interval but elsewhere. The
     /// places are worked out in whole fractions of the doubles.
