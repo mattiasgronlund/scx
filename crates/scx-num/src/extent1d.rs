@@ -750,7 +750,8 @@ impl Extent1d {
 
         // Within some roundings of a limit, or of the start's limits one period up, the rounded
         // place does not tell: the exact distances of `v`'s copies do.
-        let near = 2.0 * EFF_ZERO + 4.0 * f64::EPSILON * (self.min.abs() + self.max.abs() + zero);
+        let sizes = self.min.abs() + self.max.abs() + period.abs() + zero;
+        let near = 4.0 * EFF_ZERO + 16.0 * f64::EPSILON * sizes;
         let limits = [self.min - zero, self.max + zero, hi - zero, hi + zero];
         let close = limits.iter().any(|limit| (map - limit).abs() <= near);
         let mut kept_down = false;
@@ -1112,6 +1113,23 @@ mod tests {
             ),
             (0.0, 1.0, 6.500_001, 1.1, 1e-6, true),
             (0.0, 1.0, 23.000_000_01, 1.1, 1e-8, true),
+            // a period that is large beside the ends: the place rounds at its size
+            (
+                6.699_927_336_096_501,
+                6.699_927_336_096_501,
+                -1_919_102.793_552_89,
+                383_821.898_696_045_2,
+                4.085_064_874_534_664_5e-11,
+                true,
+            ),
+            (
+                -0.000_363_958_861_899_112_63,
+                345.606_597_856_807_6,
+                -0.002_752_123_420_285_275_7,
+                68_736.397_499_993_85,
+                0.002_388_164_554_551_342_3,
+                false,
+            ),
             // at the tolerance above the start's copy one period up
             (0.0, 0.25, 1.000_000_1, 1.0, 1e-7, true),
             (0.0, 0.25, 1.1, 1.0, 0.1, true),
