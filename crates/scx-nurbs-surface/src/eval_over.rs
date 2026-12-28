@@ -81,9 +81,10 @@ impl<const D: usize> NurbsSurface<D> {
     /// whole periods where the surface repeats along `axis` (a range across the domain's end
     /// in two parts). A point is read at [`NurbsSurface::home`]. A range that
     /// [`NurbsSurface::read_in_place`] tells is read as it is, the last knot itself too; any other
-    /// holds the home of each of its points, and the exact copy of each that lies in the domain.
-    /// `None` for a range too many periods out for its copy to be told
-    /// ([`NurbsSurface::copies_met`]).
+    /// holds the home of each of its points, and the exact copy of each that lies in the domain,
+    /// but for a rounding at the domain's ends, where `side` picks the end. `None` for a range too
+    /// many periods out for its copy to be told ([`NurbsSurface::copies_met`]), or so far from the
+    /// domain that a difference overflows.
     fn parts<T: Ranged>(&self, axis: ParamAxis, t: T, side: Approach) -> Option<Vec<(usize, T)>> {
         let kv = self.knot_vector(axis);
         if self.period(axis).is_none() {
