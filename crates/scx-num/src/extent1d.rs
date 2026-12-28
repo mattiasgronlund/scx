@@ -99,7 +99,7 @@
 //!   ported (they do not change results). The destructor's "undefined" sentinel has
 //!   no Rust counterpart (a dropped value cannot be used), nor has `AssertDefined`.
 
-use crate::eft::two_sum;
+use crate::eft::{fma, two_sum};
 use crate::error::{Invalid, NumError, Result};
 use crate::math::{EFF_ZERO, EFF_ZERO_DEG};
 use crate::tol::{are_same, are_same_to_tol};
@@ -830,9 +830,15 @@ fn wrap(min: f64, max: f64, turn: f64, v: f64) -> f64 {
     }
     let far = v;
     v = turned_in(min, max, period, v);
-    // Near `2^52` periods out, the count and the product round by a period or more, and `v`
-    // can still be outside. Its place in the period is lost with them, so it is not counted on
-    // from there: the place comes from the value as it was given.
+    // The product of the count and the period rounds, and `period` is not quite `turn`: both
+    // grow with the count. Worked out from the value as it was given with one rounding, the
+    // place is right to the last bit. `v` keeps the bits it has where they agree.
+    let place = fma(((v - far) / turn).round(), turn, far);
+    if (v - place).abs() > EFF_ZERO {
+        v = place;
+    }
+    // Near `2^52` periods out, the count rounds by a period or more, and `v` can still be
+    // outside. The place then comes from the remainder.
     if (v < min - EFF_ZERO || v > max + EFF_ZERO) && v.is_finite() {
         v = residue(min, max, turn, far);
     }
@@ -846,7 +852,7 @@ fn wrap(min: f64, max: f64, turn: f64, v: f64) -> f64 {
 }
 
 /// The value of `[min, max]` that is whole periods from `v`, a value outside of it. The remainders are
-/// exact, `v - min` need not be: its rounding far out can be a period. Whole periods from an end
+/// exact, `v - min` need not be: its rounding far out can be a period. Whole periods from `min`
 /// it is `min` from below and `max` from above, as [`turned_in`] has it.
 fn residue(min: f64, max: f64, period: f64, v: f64) -> f64 {
     let near = v % period;
@@ -1017,6 +1023,29 @@ mod tests {
         // The periods up to this value are longer than the largest double.
         let long = Extent1d::new(0.0, 1e300).unwrap();
         assert_eq!(long.periodic_wrap(f64::MIN), f64::INFINITY);
+    }
+
+    /// A value that the count brings into the interval at once has its place too, where the
+    /// periods' product rounds and where the ends `[min, min + period]` round to another
+    /// distance than the period. The places are worked out in fractions.
+    #[test]
+    fn a_value_the_count_brings_in_is_at_its_place() {
+        for (m, v, place) in [
+            (0.7, 140_737_582_803_238.6, 0.202_678_577_420_471_13),
+            (0.9, 2_251_804_481_914_228.5, 0.244_444_329_271_660_04),
+        ] {
+            let e = Extent1d::new(-m, m).unwrap();
+            for (v, place) in [(v, place), (-v, -place)] {
+                let w = e.periodic_wrap(v);
+                assert!((w - place).abs() < 1e-15, "{v} gives {w}");
+            }
+        }
+        // A million periods of 1 below 1023.600 000 056 8, which is past the end.
+        let e = Extent1d::new(1023.1, 1023.6).unwrap();
+        let v = -998_976.399_999_943_2;
+        assert!(!e.contains_periodic_value(v, 1.0, 1e-9).contained);
+        let held = e.contains_periodic_value(v, 1.0, 1e-7);
+        assert!(held.contained && held.periodic_value == 1_023.600_000_056_787_4);
     }
 
     /// The place in the period is that of the value as given: near `2^52` periods out the count's
