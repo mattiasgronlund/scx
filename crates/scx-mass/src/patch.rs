@@ -1022,6 +1022,83 @@ mod tests {
         assert_eq!(speed(3.4999999999999996), third);
     }
 
+    /// Each span of a closed net with knots a float or a few apart is read from some float of each
+    /// copy, or it is one that `lost_spans` gives on that copy, and never both.
+    #[test]
+    fn a_span_that_no_float_of_a_copy_reads_is_a_lost_one() {
+        use crate::breaks::{Dir, lost_spans};
+        let up = |x: f64, n: u32| (0..n).fold(x, |x, _| x.next_up());
+        let nets = [
+            (0.0, 1.0, vec![0.625, up(0.625, 1), 1.0_f64.next_down()]),
+            (
+                0.0,
+                1.0,
+                vec![1e-17, 0.5, up(0.5, 1), up(0.5, 3), up(0.5, 64)],
+            ),
+            (
+                -0.3,
+                1.9,
+                vec![0.1, up(0.1, 2), 0.7, up(0.7, 1), 1.9_f64.next_down()],
+            ),
+            (
+                5.0,
+                5.7,
+                vec![5.0_f64.next_up(), 5.3, up(5.3, 1), 5.7_f64.next_down()],
+            ),
+        ];
+        let (mut lost, mut read) = (0, 0);
+        for (first, last, inner) in nets {
+            let knots = [vec![first, first], inner, vec![last, last]].concat();
+            let n = knots.len() - 2;
+            let row = |i: usize| if i + 1 == n { 0.0 } else { i as f64 };
+            let pts = (0..n)
+                .flat_map(|i| [0.0, 1.0].map(|z| [row(i), row(i) * row(i), z]))
+                .collect();
+            let net = NurbsSurface::new(
+                KnotVector::new(1, knots.clone()).unwrap(),
+                KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap(),
+                Net::new(n, 2, pts).unwrap(),
+                None,
+            )
+            .unwrap()
+            .with_period(ParamAxis::U)
+            .unwrap();
+            let s = Surface::Nurbs(Arc::new(net));
+            let d = copies(&s, ParamAxis::U);
+            let period = d.period().unwrap();
+            for m in [-900, -101, -2, -1, 0, 1, 2, 3, 100, 1000] {
+                let at = f64::from(m) * period;
+                for w in knots.windows(2).filter(|w| w[0] < w[1]) {
+                    // The floats about both ends of the span.
+                    let mut found = false;
+                    for k in [w[0], w[1]] {
+                        let mut x = (0..100).fold(k + at, |x, _| x.next_down());
+                        for _ in 0..200 {
+                            let (_, own) = own_copy(d, &knots, Ser::<2>::lift(x), x);
+                            let on = f64::from(m) == copy_of(period, [first, last], x);
+                            found |= on && w[0] <= own && own < w[1];
+                            x = x.next_up();
+                        }
+                    }
+                    let gone = lost_spans(&s, Dir::U, (first + at - 1.0, last + at + 1.0), 1e-9);
+                    let gone = gone
+                        .iter()
+                        .any(|&(c, span)| span == [w[0], w[1]] && (c - (w[0] + at)).abs() < 0.1);
+                    assert_ne!(found, gone, "{w:?} on copy {m}");
+                    (lost, read) = (lost + u32::from(gone), read + u32::from(found));
+                }
+            }
+        }
+        assert!(lost > 20 && read > 100, "{lost} {read}");
+    }
+
+    /// The copy that `x` is on.
+    fn copy_of(period: f64, ends: [f64; 2], x: f64) -> f64 {
+        let m = ((x - ends[0]) / period).floor() + 1.0;
+        let on = |m: &f64| copy_start(period, ends, *m) <= x;
+        [m, m - 1.0, m - 2.0].into_iter().find(on).unwrap()
+    }
+
     /// The last spans of a closed net whose period, `4 h` more than `2^40`, rounds to `2^40`: a
     /// place there is on the net's own knots, and is read there (row PF9314).
     #[test]

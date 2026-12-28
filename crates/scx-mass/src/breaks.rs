@@ -161,6 +161,57 @@ pub(crate) fn told((period, base): (f64, f64), (lo, hi): (f64, f64)) -> bool {
         && (lo - base).abs().max((hi - base).abs()) / period < COUNTED
 }
 
+/// The spans of a closed net that have no float on one of its moved copies, each as that copy's float
+/// of both its knots, in `[lo, hi]`, and the two knots on the net's own copy. [`net_lines`] has one
+/// line for the two knots, or the cut alone where they round onto it, so no `near` that
+/// [`crate::patch::eval`] is asked for reads the span. Only spans up to `short` long are looked at.
+/// None where the lines are not all [`told`].
+pub(crate) fn lost_spans(
+    s: &Surface,
+    dir: Dir,
+    (lo, hi): (f64, f64),
+    short: f64,
+) -> Vec<(f64, [f64; 2])> {
+    let axis = match dir {
+        Dir::U => ParamAxis::U,
+        Dir::V => ParamAxis::V,
+    };
+    let mut out = Vec::new();
+    let (Some(n), ParamDomain::Periodic { period, base, .. }) =
+        (patch::net_of(s), patch::copies(s, axis))
+    else {
+        return out;
+    };
+    let ends = [base, n.knot_vector(axis).ends().1];
+    let pairs = n.knots(axis).windows(2).filter_map(|w| match *w {
+        [a, b] if a < b && b - a <= short => Some([a, b]),
+        _ => None,
+    });
+    for span in pairs {
+        if !told((period, base), (lo, hi)) {
+            return out;
+        }
+        // One more each way: the quotients round.
+        let (mut m, m1) = (
+            ((lo - base) / period).floor() - 1.0,
+            ((hi - base) / period).ceil() + 1.0,
+        );
+        while m <= m1 {
+            // As `own_copy` reads them: a knot that rounds past an end of its copy is on that end.
+            let (from, to) = (
+                patch::copy_start(period, ends, m),
+                patch::copy_start(period, ends, m + 1.0),
+            );
+            let [a, b] = span.map(|k| (k + m * period).max(from).min(to));
+            if m != 0.0 && a == b && lo <= a && a <= hi {
+                out.push((a, span));
+            }
+            m += 1.0;
+        }
+    }
+    out
+}
+
 /// How many cuts of `s` across `dir` lie strictly inside `(lo, hi)`: none where it does not close,
 /// and no count (infinite) over more than [`MAX_PATCHES`](crate::enclose::MAX_PATCHES) periods.
 pub(crate) fn cuts(s: &Surface, dir: Dir, (lo, hi): (f64, f64)) -> f64 {
