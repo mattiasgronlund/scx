@@ -906,8 +906,14 @@ diff!(
             e.evaluate(v),
             e.distance_from(v),
         ),
-        (e.inversion(v), e.periodic_wrap(v), e.is_closed(v)),
+        (e.inversion(v), e.is_closed(v)),
     ))
+);
+diff!(
+    e1_periodic_wrap,
+    recorded,
+    pin_defect = crate::pin_defects::e1_periodic_wrap,
+    |a: I, v: f64| m::e1(a).map(|e| e.periodic_wrap(v))
 );
 holds!(e1_hull_value, e1_hull_value_law, |a: I, v: f64| m::e1(a)
     .map(|e| {
@@ -1403,6 +1409,7 @@ diff!(
 
 crate::diff_recorder!(
     e1_value_ops,
+    e1_periodic_wrap,
     e1_are_disjoint_periodic,
     e1_intersect_periodic,
     e1_periodic_value,

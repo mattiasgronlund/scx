@@ -1233,6 +1233,10 @@ pub fn tf_mirror_simple()
 fn apart(a: &[f64; 2], b: &[f64; 2]) -> bool {
     a[1] < b[0] || b[1] < a[0]
 }
+/// Not inverted: `lo > hi` does not hold (a NaN bound compares as not inverted).
+fn not_inverted(lo: f64, hi: f64) -> bool {
+    lo.partial_cmp(&hi) != Some(std::cmp::Ordering::Greater)
+}
 type Periodic = Option<scx_num::Result<Vec<scx_num::extent1d::Extent1d>>>;
 /// `Extent1d::intersect_periodic` at period 0 of intervals that are apart (`b` wholly above
 /// or below `a`): the plain intersection, which has none. The pin's error names its inner
@@ -1244,14 +1248,26 @@ type Periodic = Option<scx_num::Result<Vec<scx_num::extent1d::Extent1d>>>;
 /// for ±inf the first interval whole, even when the two are apart.
 /// `bug:non-finite-input-answered`.
 ///
-/// Elsewhere the ends of `b` many periods out are placed to the last bit, and the pin's are not:
-/// [`common_pieces`]. `bug:periodic-place-drifts`.
+/// Ends of `b` out of [`near_by`] are placed to the last bit, and the pin's are not: the pieces are
+/// held to the overlaps ([`common_pieces`]). Where a period changes neither end of `b`, or not the
+/// start of `a`, nothing moves, here or in the pin, and the two are compared.
+/// `bug:periodic-place-drifts`.
 pub fn e1_intersect_periodic() -> PinDefect<([f64; 2], [f64; 2], f64, bool), Periodic> {
     PinDefect {
         reason: "the pin names its inner intersect as the failing routine, and intersects \
                  at a period that is not finite (scx refuses it); its place of an end many periods \
                  out is off by the rounding of the count times the period",
-        applies: Applies::Disagreeing,
+        applies: Applies::Inputs(|(a, b, p, _)| {
+            let ordered = |e: &[f64; 2]| not_inverted(e[0], e[1]);
+            let plain = crate::facade::plain_ends(a) && crate::facade::plain_ends(b);
+            let moves = |v: f64| p.abs() > scx_num::math::EFF_ZERO && v + p != v;
+            let far =
+                moves(a[0]) && b.iter().any(|&v| moves(v)) && !b.iter().all(|&v| near_by(a, v, *p));
+            plain
+                && ordered(a)
+                && ordered(b)
+                && (!p.is_finite() || (*p == 0.0 && apart(a, b)) || far)
+        }),
         check: |(a, b, p, _), r| match r {
             Some(Err(scx_num::NumError::InvalidInput {
                 operation: "geom::extent1d::Extent1d::intersect_periodic",
@@ -1261,7 +1277,8 @@ pub fn e1_intersect_periodic() -> PinDefect<([f64; 2], [f64; 2], f64, bool), Per
                 operation: "geom::extent1d::Extent1d::intersect_periodic",
                 failure: scx_num::error::NumFailure::Disjoint { a: x, b: y },
                 ..
-            })) if apart(a, b)
+            })) if *p == 0.0
+                && apart(a, b)
                 && x.map(f64::to_bits) == a.map(f64::to_bits)
                 && y.map(f64::to_bits) == b.map(f64::to_bits) =>
             {
@@ -5786,10 +5803,7 @@ pub fn taper() -> Vec<PinDefect7> {
 
 // ---- TV3b: the four truth-test defects scx fixed (research 83 §8) ------------------------
 
-type E1Ops = Option<(
-    (bool, f64, f64, f64),
-    (scx_num::extent1d::Inversion, f64, bool),
-)>;
+type E1Ops = Option<((bool, f64, f64, f64), (scx_num::extent1d::Inversion, bool))>;
 
 /// A point interval asked for the parameter of a finite value: `0/0` at its point, which the pin's
 /// `denom < |numer| * SM_EFF_ZERO` lets through as NaN, and `x/0` off it where
@@ -5797,30 +5811,14 @@ type E1Ops = Option<(
 /// parameter (TV3b). The check: no parameter, its own point contained, and the rest of the
 /// answer the point's.
 /// `bug:non-finite-input-answered`.
-///
-/// Of an interval with a length, `periodic_wrap` alone differs: the value many lengths out is
-/// placed to the last bit ([`wrapped`]). `bug:periodic-place-drifts`.
 pub fn e1_point_inversion() -> PinDefect<([f64; 2], f64), E1Ops> {
     PinDefect {
-        reason: "the pin's inversion of a point interval divides by its zero length: NaN at its point, ±inf off it below SM_EFF_ZERO; its place of a value many lengths out is off by the rounding of the count times the length",
-        applies: Applies::Disagreeing,
+        reason: "the pin's inversion of a point interval divides by its zero length: NaN at its point, ±inf off it below SM_EFF_ZERO",
+        applies: Applies::Inputs(|&(a, v)| {
+            a[0] == a[1] && v.is_finite() && crate::facade::x::e1(a).is_some()
+        }),
         check: |&(a, v), r| {
-            let ((left, clamp, eval, dist), (inv, place, closed)) =
-                r.as_ref().ok_or("scx takes this interval")?;
-            if a[0] != a[1] {
-                let e = crate::facade::x::e1(a).ok_or("scx takes this interval")?;
-                let same = *left == e.t_left_eval(v)
-                    && *clamp == e.clamp_value(v)
-                    && *eval == e.evaluate(v)
-                    && *dist == e.distance_from(v)
-                    && *inv == e.inversion(v)
-                    && *closed == e.is_closed(v);
-                return if same {
-                    wrapped(&a, v, *place)
-                } else {
-                    Err(format!("{r:?}: the parts that no period enters"))
-                };
-            }
+            let ((_, clamp, eval, dist), (inv, _)) = r.as_ref().ok_or("scx takes this interval")?;
             if inv.parameter.is_some() {
                 return Err(format!("{inv:?}: a point interval has no parameter"));
             }
@@ -6351,11 +6349,28 @@ fn holds_a_place(a: &[f64; 2], v: f64, period: f64, tol: f64) -> Result<Option<b
     Ok((sure == may).then_some(sure))
 }
 /// Where "not contained" stands, here and in the pin, though the interval can hold a place of `v`:
-/// only the one place is looked at. A negative period lays it below the start. On an end the test is
-/// strict, so a tolerance below the end's last bit leaves it out. A period that is no more than the
-/// zero, or that does not change `v`, moves nothing.
-fn may_miss(a: &[f64; 2], v: f64, period: f64, place: f64) -> bool {
-    period <= scx_num::math::EFF_ZERO || v + period == v || a.contains(&place)
+/// a negative period lays the place below the start, and a period that is no more than the zero, or
+/// that does not change `v`, moves nothing.
+fn may_miss(v: f64, period: f64) -> bool {
+    period <= scx_num::math::EFF_ZERO || v + period == v
+}
+/// `place` is in the interval `a` grown by the tolerance, to the rounding.
+fn within(place: f64, a: &[f64; 2], tol: f64) -> Result<(), String> {
+    let zero = periodic_zero(tol);
+    let by = exact(zero)? + place_slack(&[a[0], a[1], zero])?;
+    let at = exact(place)?;
+    if at < exact(a[0])? - &by || at > exact(a[1])? + &by {
+        return Err(format!(
+            "contained, and its place {place} is outside of {a:?}"
+        ));
+    }
+    Ok(())
+}
+/// The inputs whose place the pin gets to the bit: `v` at most two periods from the start, and the
+/// circle within sizes where a product of the period is told to less than the zero.
+fn near_by(a: &[f64; 2], v: f64, period: f64) -> bool {
+    let sizes = [a[0], a[1], a[0] - period, a[0] + period, v];
+    sizes.iter().all(|x| x.abs() <= 512.0) && (v - a[0]).abs() <= 2.0 * period.abs()
 }
 /// Fails where `said` is not the answer `truth` settles.
 fn settled(what: &str, said: bool, truth: Option<bool>) -> Result<(), String> {
@@ -6381,13 +6396,23 @@ fn wrapped(a: &[f64; 2], v: f64, got: f64) -> Result<(), String> {
     whole_periods("the place", got, v, a[1] - a[0], a)
 }
 
+/// `Extent1d::periodic_wrap` of a value many lengths out is placed to the last bit.
+/// `bug:periodic-place-drifts`.
+pub fn e1_periodic_wrap() -> PinDefect<([f64; 2], f64), Option<f64>> {
+    PinDefect {
+        reason: PLACE_DRIFTS,
+        applies: Applies::Disagreeing,
+        check: |&(a, v), r| wrapped(&a, v, r.ok_or("scx takes this interval")?),
+    }
+}
+
 /// An interval, a value, the period and the tolerance.
 type PeriodicIn = ([f64; 2], f64, f64, f64);
 type Contains = Option<(f64, scx_num::extent1d::PeriodicContainment)>;
 
 /// The value `Extent1d::contains_periodic_value` reports is whole periods from the one it is given,
 /// what it says of the interval agrees with that ([`may_miss`]), and the distances are those to the
-/// ends round the circle, for an interval no longer than the period.
+/// ends round the circle, for an interval that is no longer than the period with the tolerance added.
 /// `bug:periodic-place-drifts`.
 pub fn e1_periodic_value() -> PinDefect<PeriodicIn, Contains> {
     PinDefect {
@@ -6397,18 +6422,23 @@ pub fn e1_periodic_value() -> PinDefect<PeriodicIn, Contains> {
             let (clamp, c) = r.as_ref().ok_or("scx takes this interval")?;
             let sizes = [a[0], a[1], p];
             whole_periods("the place", c.periodic_value, v, p, &sizes)?;
-            if c.contained || !may_miss(&a, v, p, c.periodic_value) {
+            if c.contained {
+                within(c.periodic_value, &a, t)?;
+            }
+            if c.contained || !may_miss(v, p) {
                 settled("contained", c.contained, holds_a_place(&a, v, p, t)?)?;
             }
-            let ends = if c.contained {
-                [c.periodic_value; 2]
+            // the distances are held to the truth below
+            let nearer = usize::from(c.dist_to_min >= c.dist_to_max);
+            let want = if c.contained {
+                c.periodic_value
             } else {
-                a
+                a[nearer]
             };
-            if !ends.contains(clamp) {
-                return Err(format!("clamped to {clamp}"));
+            if *clamp != want {
+                return Err(format!("clamped to {clamp}, not {want}"));
             }
-            if a[1] - a[0] > p {
+            if a[1] - a[0] + periodic_zero(t) > p {
                 return Ok(()); // the distances are of the place alone, not of the nearest one
             }
             for (end, dist) in [(a[0], c.dist_to_min), (a[1], c.dist_to_max)] {
@@ -6420,7 +6450,7 @@ pub fn e1_periodic_value() -> PinDefect<PeriodicIn, Contains> {
 }
 
 /// The distance of `Extent1d::is_value_on_periodic_boundary` is that from the value to the nearer end
-/// round the circle, for an interval no longer than the period.
+/// round the circle, for an interval that is no longer than the period with the tolerance added.
 /// `bug:periodic-place-drifts`.
 pub fn e1_periodic_boundary() -> PinDefect<PeriodicIn, Option<(bool, f64)>> {
     PinDefect {
@@ -6431,12 +6461,20 @@ pub fn e1_periodic_boundary() -> PinDefect<PeriodicIn, Option<(bool, f64)>> {
             if on != (dist < t) {
                 return Err(format!("{on} at a distance of {dist}"));
             }
-            if a[1] - a[0] > p {
+            if a[1] - a[0] + periodic_zero(t) > p {
                 return Ok(()); // the distance is of one place, not of the nearest one
             }
-            let sizes = [a[0], a[1], p];
-            near_place("the distance", dist, a[0], v, p, &sizes)
-                .or_else(|_| near_place("the distance", dist, a[1], v, p, &sizes))
+            let off = |end: f64| -> Result<Rat, String> {
+                off_place(&exact(end)?, &exact(v)?, &exact(p)?)
+                    .ok_or_else(|| "a period of 0".to_owned())
+            };
+            let nearer = off(a[0])?.min(off(a[1])?);
+            // its sign is not read, as in `near_place`
+            if (&nearer - &exact(dist)?.abs()).abs() <= place_slack(&[a[0], a[1], p])? {
+                Ok(())
+            } else {
+                Err(format!("the distance: {dist}, not {}", nearer.to_f64()))
+            }
         },
     }
 }
@@ -6454,11 +6492,8 @@ pub fn e1_are_disjoint_periodic() -> PinDefect<PeriodicPair, Option<bool>> {
             let apart = r.ok_or("scx takes these intervals")?;
             let mut truth = Some(true);
             for (e, v) in [(&a, b[0]), (&a, b[1]), (&b, a[0]), (&b, a[1])] {
-                let on_an_end = whole_periods("an end", e[0], v, p, &[e[0], p]).is_ok()
-                    || whole_periods("an end", e[1], v, p, &[e[1], p]).is_ok();
                 match holds_a_place(e, v, p, t)? {
-                    // on an end the test is strict, as in `may_miss`
-                    Some(true) if apart && on_an_end => truth = None,
+                    Some(true) if apart && may_miss(v, p) => truth = None,
                     Some(true) => return settled("apart", apart, Some(false)),
                     None => truth = None,
                     Some(false) => {}
@@ -6497,7 +6532,10 @@ pub fn e2_contains_periodic_point() -> PinDefect<PeriodicBox, BoxHolds> {
                     Some(e[0] - zero <= x && x <= e[1] + zero)
                 } else if x.is_finite() && p.is_finite() {
                     whole_periods("the place", got, x, p, &[e[0], e[1], p])?;
-                    missed |= may_miss(&e, x, p, got);
+                    if *inside {
+                        within(got, &e, t)?;
+                    }
+                    missed |= may_miss(x, p);
                     holds_a_place(&e, x, p, t)?
                 } else {
                     // no place to hold it to: the box does not hold it
@@ -6544,7 +6582,9 @@ pub fn end_clamp_vector() -> PinDefect<ClampIn, Clamped> {
 
 /// `pieces` against the values that `a` holds of the copies of `b` by whole periods: each piece is
 /// in both, and together they are as long as the overlaps. An `a` longer than the period meets more
-/// copies than the answer has pieces: only that it is not empty is held there.
+/// copies than the answer has pieces: only that it is not empty is held there. A negative period lays
+/// the ends of `b` below the start of `a`, where they can miss it, here and in the pin: only the
+/// pieces that there are, are held.
 fn common_pieces(
     a: &[f64; 2],
     b: &[f64; 2],
@@ -6566,8 +6606,9 @@ fn common_pieces(
         .floor_at(0)
         * &turn;
     let length = length - &whole;
-    // an arc that is the whole circle but for a rounding is one of no length as well
-    let point_or_circle = !whole.is_zero() && &turn - &length <= slack;
+    // whole turns, to the rounding, are the circle: every value is in a copy, and the answer may
+    // be the arc of no length as well
+    let circle = !whole.is_zero() && length <= slack || &turn - &length <= slack;
     let long = &a1 - &a0 > &turn + &slack;
     let copy = |from: &Rat| first_place(&b1, &turn, from).ok_or("a period of 0");
     // a negative period lays the ends in the period below the start
@@ -6582,17 +6623,17 @@ fn common_pieces(
         if x < &a0 - &below || y > &a1 + &slack {
             return Err(format!("{e:?} is not in {a:?}"));
         }
-        if !long && copy(&(&y - &slack))? - &length > &x + &slack {
+        if !long && !circle && copy(&(&y - &slack))? - &length > &x + &slack {
             return Err(format!("{e:?} is in no copy of {b:?}"));
         }
         got = got + (y - x);
     }
-    if point_or_circle {
+    if circle {
         return Ok(());
     }
     // the first copy that ends in `a` or past it
     let mut end = copy(&(&a0 + &slack))?;
-    if pieces.is_empty() && &end - &length <= &a1 - &slack {
+    if period > 0.0 && pieces.is_empty() && &end - &length <= &a1 - &slack {
         return Err(format!("{b:?} has a copy that meets {a:?}"));
     }
     if long || period < 0.0 {
