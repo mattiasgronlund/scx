@@ -90,6 +90,7 @@ use crate::Pole;
 use crate::approximate::{ApproximateError, BoxJet, Ended, NetCells};
 use crate::blend::NetError;
 use crate::edit::{UvMap, scale_of, similar};
+use crate::enclose;
 use crate::error::SurfaceError;
 use crate::extend::within;
 use crate::invert::{self, Closest, Inversion, Periods};
@@ -100,6 +101,7 @@ mod blend;
 mod draft;
 pub(crate) mod dual;
 mod fold;
+mod generator_pieces;
 mod in_volume;
 mod meridian;
 pub(crate) mod offset;
@@ -114,7 +116,8 @@ mod turned_twin;
 
 use base::{Depth, Top};
 pub use blend::BlendSurface;
-pub use draft::{DraftWall, MAX_DRAFT_PIECES, MAX_WALL_ORDER};
+pub use draft::{DraftWall, MAX_DRAFT_PIECES};
+pub use generator_pieces::{Lines, MAX_WALL_ORDER};
 pub use in_volume::InVolume;
 use meridian::Meridian;
 pub use meridian::SectionFault;
@@ -134,9 +137,10 @@ pub use revolved::{
 pub use same_revolution::same_revolution;
 pub use screw::{RadialLaw, Screw};
 pub use screwed::{
-    MeridianError, NetScrew, RECOGNISED as SCREW_RECOGNISED, Rail, ScrewLine, ScrewedError,
-    ScrewedOffset, Separator, as_screw, continued_along_profile, controls_in_meridian,
-    meridian_rail, net_screw, offset_screwed, screw_line,
+    FlankLine, MeridianError, NetScrew, OverRadii, RECOGNISED as SCREW_RECOGNISED, Rail, ScrewLine,
+    ScrewedError, ScrewedOffset, Separator, ThreadGroove, as_screw, as_screw_within,
+    continued_along_profile, controls_in_meridian, meridian_rail, net_screw, net_screw_within,
+    offset_screwed, screw_line,
 };
 pub use smoothness::Smoothness;
 pub use turned_twin::{Climb, RevolutionTwin, climb, revolution_twin};
@@ -2182,6 +2186,12 @@ pub struct Procedural {
     net: Arc<NurbsSurface<3>>,
     bound: f64,
     ended: Ended,
+    /// How many stored numbers one evaluation of the definition may read
+    /// ([`Procedural::reads`]), counted once from a base's own count: a function of `def`.
+    reads: usize,
+    /// [`Procedural::domain`], taken once from a base's own: a function of `def`, so a reversed
+    /// surface keeps its reversed definition's.
+    domain: UvDomain,
     /// What building the definition again is known to give ([`Procedural::rebuilds_exactly`]).
     rebuilt: Rebuilt,
     /// The proved gap of a net whose bound is an estimate, once asked for
@@ -2210,6 +2220,31 @@ struct Proved {
 struct ProvedCells {
     cells: NetCells,
     gaps: Box<[OnceLock<ProvedGap>]>,
+}
+
+/// [`Procedural::domain`] of a definition being made; a base gives the one it keeps.
+fn domain_of(def: &Definition) -> UvDomain {
+    match def {
+        Definition::Revolution(r) => UvDomain::new(
+            ParamDomain::periodic(1.0, 0.0).unwrap_or(ParamDomain::Unbounded),
+            r.profile.domain(),
+        ),
+        Definition::Extrusion(e) => UvDomain::new(e.profile.domain(), ParamDomain::Bounded(e.v)),
+        Definition::Sweep(s) => {
+            let u = match &s.motion {
+                Motion::Screw(m) => m.turn(),
+                Motion::Path(m) => m.turn(),
+            };
+            UvDomain::new(ParamDomain::Bounded(u), s.profile.domain())
+        }
+        Definition::InVolume(iv) => iv.domain(),
+        Definition::Blend(b) => b.domain(),
+        Definition::Offset(o) => o.domain(),
+        Definition::DraftWall(w) => {
+            let u = w.turn().unwrap_or_else(|| w.profile.domain());
+            UvDomain::new(u, ParamDomain::Bounded(w.heights()))
+        }
+    }
 }
 
 /// The surface's value: its definition, net, bound and how its fit ended. What is known
@@ -2352,6 +2387,8 @@ impl Procedural {
         {
             let (net, bound, ended) = path::fit(&s.profile, &s.motion, m)?;
             return Ok(Self {
+                reads: enclose::numbers_read(&def),
+                domain: domain_of(&def),
                 def,
                 net: Arc::new(net),
                 bound,
@@ -2369,6 +2406,8 @@ impl Procedural {
             }
             let (net, bound, ended) = draft::fit(w)?;
             return Ok(Self {
+                reads: enclose::numbers_read(&def),
+                domain: domain_of(&def),
                 def,
                 net: Arc::new(net),
                 bound,
@@ -2392,6 +2431,8 @@ impl Procedural {
             _ => Ended::Within,
         };
         Ok(Self {
+            reads: enclose::numbers_read(&def),
+            domain: domain_of(&def),
             def,
             net,
             bound,
@@ -2514,8 +2555,11 @@ impl Procedural {
         let keep = matches!(base.rebuilt, Rebuilt::Fitted)
             && matches!(&base.def, Definition::Sweep(s)
                 if s.path().is_some_and(|m| identity_bits(m.place())));
+        let def = Definition::Sweep(placed);
         Ok(Self {
-            def: Definition::Sweep(placed),
+            reads: enclose::numbers_read(&def),
+            domain: domain_of(&def),
+            def,
             net: Arc::new(net),
             bound,
             ended: base.ended,
@@ -2574,8 +2618,11 @@ impl Procedural {
         } else {
             (proved.bound, Ended::Floor)
         };
+        let def = Definition::Sweep(placed);
         Ok(Self {
-            def: Definition::Sweep(placed),
+            reads: enclose::numbers_read(&def),
+            domain: domain_of(&def),
+            def,
             net: Arc::new(net),
             bound,
             ended,
@@ -2595,8 +2642,11 @@ impl Procedural {
             return Ok(Self::clone(&base));
         }
         let (net, bound) = base::mapped_net(&base.net, base.bound, &place)?;
+        let def = Definition::DraftWall(wall.placed(place));
         Ok(Self {
-            def: Definition::DraftWall(wall.placed(place)),
+            reads: enclose::numbers_read(&def),
+            domain: domain_of(&def),
+            def,
             net: Arc::new(net),
             bound,
             ended: base.ended,
@@ -3032,6 +3082,33 @@ impl Procedural {
         }
     }
 
+    /// How many pieces of the definition its partials over `u` by `v`, one arc of each direction
+    /// at most, are read from: the generator's spans and the motion's legs or stations. Told by
+    /// bisection, none read.
+    pub(crate) fn pieces_over(&self, u: Ivl, v: Ivl) -> usize {
+        let spans = |knots: &[f64], t: Ivl| {
+            let past = knots.partition_point(|&k| k <= t.lo);
+            1 + knots.partition_point(|&k| k < t.hi).saturating_sub(past)
+        };
+        let t = match &self.def {
+            Definition::Extrusion(_) | Definition::DraftWall(_) => u,
+            _ => v,
+        };
+        let generator = self.profile().map_or(1, |p| match &p.shape {
+            Shape::Closed(_) => 1,
+            Shape::Nurbs(n) => spans(n.knots(), t),
+            Shape::Meridian(m) => spans(m.source_knots(), t),
+        });
+        let motion = match &self.def {
+            Definition::Sweep(s) => match &s.motion {
+                Motion::Path(m) => m.legs_over(u.lo, u.hi),
+                Motion::Screw(m) => m.spans_over(u.lo, u.hi),
+            },
+            _ => 0,
+        };
+        generator + motion
+    }
+
     /// The closed form of a revolution or extrusion of a line or conic; `None` for a NURBS
     /// generator and for a sweep (its angle is not a ring's: [`Procedural::eval`] reads it).
     pub(crate) fn closed_form(&self) -> Option<ClosedForm<'_>> {
@@ -3170,6 +3247,13 @@ impl Procedural {
             }) => m.su_jump(u, profile.point(v, near.y)),
             _ => 0.0,
         }
+    }
+
+    /// How many stored numbers (knots, control points, stations, path pieces, volume maps) one
+    /// evaluation of the definition over a box may read, its bases' included, at least 1. Read,
+    /// not counted: no list and no base is visited.
+    pub(crate) const fn reads(&self) -> usize {
+        self.reads
     }
 
     /// The arcs a box is cut at in each direction (`None`: no breaks), each arc in `per`.
@@ -3575,32 +3659,11 @@ impl Procedural {
 
     /// The domain: a revolution's `u` periodic over `[0, 1]`; a generator's direction
     /// periodic for a conic's whole turn, else its range; an extrusion's `v` its range; a
-    /// drafted wall's `u` periodic where it closes smoothly ([`DraftWall::closes`]).
+    /// drafted wall's `u` periodic where it closes smoothly ([`DraftWall::closes`]). Read, not
+    /// worked out: no base is visited.
     #[must_use]
-    pub fn domain(&self) -> UvDomain {
-        match &self.def {
-            Definition::Revolution(r) => UvDomain::new(
-                ParamDomain::periodic(1.0, 0.0).unwrap_or(ParamDomain::Unbounded),
-                r.profile.domain(),
-            ),
-            Definition::Extrusion(e) => {
-                UvDomain::new(e.profile.domain(), ParamDomain::Bounded(e.v))
-            }
-            Definition::Sweep(s) => {
-                let u = match &s.motion {
-                    Motion::Screw(m) => m.turn(),
-                    Motion::Path(m) => m.turn(),
-                };
-                UvDomain::new(ParamDomain::Bounded(u), s.profile.domain())
-            }
-            Definition::InVolume(iv) => iv.domain(),
-            Definition::Blend(b) => b.domain(),
-            Definition::Offset(o) => o.domain(),
-            Definition::DraftWall(w) => {
-                let u = w.turn().unwrap_or_else(|| w.profile.domain());
-                UvDomain::new(u, ParamDomain::Bounded(w.heights()))
-            }
-        }
+    pub const fn domain(&self) -> UvDomain {
+        self.domain
     }
 
     /// The exact NURBS image over `over`, in the same uv: the net restricted to `over`
@@ -3940,6 +4003,8 @@ impl Procedural {
             (Definition::DraftWall(w), axis) => Definition::DraftWall(w.reversed(axis)),
         };
         let s = Self {
+            reads: enclose::numbers_read(&def),
+            domain: domain_of(&def),
             def,
             net: Arc::new(self.net.reversed(axis)),
             bound: self.bound,
@@ -4018,6 +4083,8 @@ impl Procedural {
                     _ => Rebuilt::Unknown,
                 };
                 let s = Self {
+                    reads: enclose::numbers_read(&def),
+                    domain: domain_of(&def),
                     def,
                     net: Arc::new(net),
                     bound,
@@ -4363,10 +4430,10 @@ pub(crate) enum TurnAt<const D: usize> {
 mod tests {
     use super::*;
     use crate::{Cylinder, Surface, Torus};
+    use scx_base::hash::Rng;
     use scx_curve::{Circle, Ellipse, Line};
     use scx_num::fmath;
     use scx_num::frame::{Frame, Sense};
-    use scx_num::hash::Rng;
     use scx_num::units::{Length, Resolution};
     use scx_nurbs::KnotVector;
 

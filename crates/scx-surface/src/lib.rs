@@ -259,7 +259,7 @@ pub use offset::{Collapse, OffsetError};
 pub use on_plane::{net_on_plane, net_on_plane_by};
 pub use one_plane::{CREASE, NotNear, plane_bound};
 pub use pcurve::{
-    Check, CurveKind, PcurveError, PhasedRow, Standing, SurfaceKind, circle_row_gap,
+    Check, CurveKind, PcurveError, PhasedRow, Standing, SurfaceKind, circle_on_row, circle_row_gap,
     flat_projection, is_chart_image, is_projection, lifts_in_kind, near_form, pcurve_of,
     pcurve_of_projection, pcurve_standing, pcurve_through, phased_helix, phased_row,
     rounding_covers_radius, row_on_wall, row_path, ruling_past_apex, samples_bound_a_turn,
@@ -269,16 +269,17 @@ pub use pieces::FormPiece;
 pub use plane::Plane;
 pub use procedural::{
     BlendSurface, Carry, Climb, Coarser, Definition, DraftWall, Extrusion, FINE_FIT_LARGEST,
-    FaceRegion, Fold, FoldProof, Generator, InVolume, MAX_DRAFT_PIECES, MAX_FOLD_PIECES,
-    MAX_REVOLVED_PIECES, MAX_SUPPORT_SPANS, MAX_WALL_ORDER, MeridianError, Motion, NetProof,
-    NetRevolution, NetScrew, OFFSET_FIT_MOST_BODY_TOLERANCES, OFFSET_FIT_RELATIVE, Offset,
-    OffsetProof, OffsetWritten, PathMotion, Place, Procedural, ProceduralError, REVOLVED_PLANE,
-    REVOLVED_RECOGNISED, RadialLaw, Rail, RailPiece, Revolution, RevolutionTwin, RevolvedError,
-    RevolvedOffset, SCREW_RECOGNISED, Screw, ScrewLine, ScrewedError, ScrewedOffset, SectionFault,
-    Separator, Smoothness, Sweep, Turning, WholeBox, as_screw, climb, collapses_everywhere,
-    continued_along_meridian, continued_along_profile, controls_in_meridian, fit_floor,
-    meridian_rail, net_revolution, net_screw, offset_revolved, offset_revolved_rimmed,
-    offset_screwed, revolution_axis, revolution_twin, same_revolution, screw_line, turning,
+    FaceRegion, FlankLine, Fold, FoldProof, Generator, InVolume, Lines, MAX_DRAFT_PIECES,
+    MAX_FOLD_PIECES, MAX_REVOLVED_PIECES, MAX_SUPPORT_SPANS, MAX_WALL_ORDER, MeridianError, Motion,
+    NetProof, NetRevolution, NetScrew, OFFSET_FIT_MOST_BODY_TOLERANCES, OFFSET_FIT_RELATIVE,
+    Offset, OffsetProof, OffsetWritten, OverRadii, PathMotion, Place, Procedural, ProceduralError,
+    REVOLVED_PLANE, REVOLVED_RECOGNISED, RadialLaw, Rail, RailPiece, Revolution, RevolutionTwin,
+    RevolvedError, RevolvedOffset, SCREW_RECOGNISED, Screw, ScrewLine, ScrewedError, ScrewedOffset,
+    SectionFault, Separator, Smoothness, Sweep, ThreadGroove, Turning, WholeBox, as_screw,
+    as_screw_within, climb, collapses_everywhere, continued_along_meridian,
+    continued_along_profile, controls_in_meridian, fit_floor, meridian_rail, net_revolution,
+    net_screw, net_screw_within, offset_revolved, offset_revolved_rimmed, offset_screwed,
+    revolution_axis, revolution_twin, same_revolution, screw_line, turning,
 };
 pub use project::{ProjectError, Projected, drop_curve, project_curve};
 pub use read::{one_period, read_as, read_stated};
@@ -309,8 +310,8 @@ pub use trim_image::{ImageBound, ImageRefusal, KNOT_RANGE_SLACK, certify_image, 
 pub use trough::{Half, MARGIN, Trough, TroughError, facing_trough};
 pub use turns::{TurnedHit, Turns};
 pub use volume_map::{
-    BSplineVolume, Bend, CurveImage, CurveNot, CurveParam, Fit, HelixImage, Image, MapError,
-    NotExact, Polar, Twist, Uv, VolumeMap,
+    BSplineVolume, Bend, CurveImage, CurveNot, CurveParam, Fit, HelixImage, Image, MapChain,
+    MapError, NotExact, Polar, Twist, Uv, VolumeMap,
 };
 pub use volume_map::{CurveInVolume, InVolumeError, KnotJoin, VolumeAxis, VolumeError};
 

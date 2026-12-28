@@ -140,6 +140,8 @@
 //! else (the heights' overlap, a meridian's slack) widens the tolerance by that offset, so
 //! an `Empty` is only answered where every point is apart by more. The circles are clipped
 //! to both extents like the plane sections'.
+//! Where the offset is more than the rounding of the stored places, a crossing's circle states
+//! it ([`IntersectionCurve::on_surfaces`]): the walls' own crossing rises and falls round the axis.
 //!
 //! # The off-axis pairs
 //!
@@ -165,6 +167,7 @@
 //! of either's uv.
 
 mod axis_touch;
+mod ball_post;
 mod band;
 mod bend;
 mod clip;
@@ -200,6 +203,7 @@ mod touch;
 mod turned;
 mod twin;
 
+pub use ball_post::seam_crossings;
 pub use nodal::tangent_tee;
 use screw::On;
 use section::Order;

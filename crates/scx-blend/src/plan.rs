@@ -2974,9 +2974,10 @@ pub struct Plan {
     /// RD11). A chain's trace carries its own ([`crate::trace::Trace::retried`], RD16). The
     /// blend that builds from the plan notes it on its operation.
     retried: Option<Owed>,
-    /// Row `PF6272`: each plain end's ledge class where it is not [`crate::free_cap::Ledge::Not`]
-    /// ([`crate::free_cap::ledges`]), read once under the plan's budget and stop.
-    ledges: Vec<(VertexId, EdgeId, crate::free_cap::Ledge)>,
+    /// Row `PF6272`: each plain end's ledge class where it is not [`crate::free_cap::Ledge::Not`],
+    /// with the cap proved to close it ([`crate::free_cap::ledges`]), read once under the plan's
+    /// budget and stop.
+    ledges: Vec<crate::free_cap::LedgeEnd>,
     /// Row `PF6136`: what the ends of the plan's rounds carry on past a face that stops at their wall.
     extension: SurfaceExtension,
     /// Row `PF9455`: that of single ends ([`crate::BlendOptions::edge_extensions`]).
@@ -2996,6 +2997,8 @@ pub struct Plan {
     made: Vec<FaceId>,
     /// [`Earlier::stops`].
     stops: bool,
+    /// Row `PF10807`: the pairs of vertices whose new ones stay two ([`Reads::opened`]).
+    opened: Vec<[VertexId; 2]>,
     /// Row `PF7319`: the proof owed where a run's smooth crossings, or its stall past an End's
     /// cap, were read in `f64` ([`ends_read`]).
     ends_owed: Option<Owed>,
@@ -3085,7 +3088,19 @@ impl Plan {
             } else {
                 crate::EndStyle::AsBefore
             },
+            opened: self.opened.as_slice(),
         }
+    }
+
+    /// This plan with the pairs `opened` ([`Reads::opened`]).
+    #[cfg(test)]
+    pub(crate) fn open(&mut self, opened: &[[VertexId; 2]]) {
+        self.opened = opened.to_vec();
+    }
+
+    /// The pairs of the body's vertices whose new ones stay two ([`Reads::opened`]).
+    pub(crate) fn opened(&self) -> &[[VertexId; 2]] {
+        &self.opened
     }
 
     /// Whether the blend of `e` is a chamfer. [`crate::BlendOptions::surface_extension`] is a round's
@@ -3107,10 +3122,19 @@ impl Plan {
 
     /// The ledge class of the round of `e` ending at `v` ([`crate::free_cap::ledges`]).
     pub(crate) fn ledge(&self, v: VertexId, e: EdgeId) -> crate::free_cap::Ledge {
-        self.ledges
-            .iter()
-            .find(|&&(w, x, _)| w == v && x == e)
-            .map_or(crate::free_cap::Ledge::Not, |&(_, _, l)| l)
+        self.ledge_end(v, e)
+            .map_or(crate::free_cap::Ledge::Not, |l| l.class)
+    }
+
+    /// The cap proved to close the round of `e` at `v` on its ledge
+    /// ([`crate::free_cap::on_tangent_plane`]); `None` where that end is no ledge's, or no cap on
+    /// it is proved.
+    pub(crate) fn ledge_cap(&self, v: VertexId, e: EdgeId) -> Option<&crate::corner::Cap> {
+        self.ledge_end(v, e)?.cap.as_deref()
+    }
+
+    fn ledge_end(&self, v: VertexId, e: EdgeId) -> Option<&crate::free_cap::LedgeEnd> {
+        self.ledges.iter().find(|l| l.vertex == v && l.edge == e)
     }
 
     /// The proof owed for a refusal the plan's reads, or its chains' traces, took as the pin
@@ -3194,6 +3218,12 @@ impl Plan {
         &self.rolled_over
     }
 
+    /// [`Self::rolled_over`], for a test to list in another order.
+    #[cfg(test)]
+    pub(crate) fn rolled_over_mut(&mut self) -> &mut [crate::tangent_roll::RolledOver] {
+        &mut self.rolled_over
+    }
+
     /// Row `PF80`: the face beyond a smooth far edge of `off` that does not carry the ball of
     /// asked edge `edge` (its offset by the ball folds), where the ball is off `off` there.
     pub(crate) fn folded_onto(&self, edge: EdgeId, off: FaceId) -> Option<FaceId> {
@@ -3229,6 +3259,9 @@ impl Plan {
                 for planned in &mut self.chains {
                     planned.drop_end_rolls(vertex);
                 }
+                // ended on the round, it ends on no ledge, and a cap read from its run before the
+                // roll was dropped is not this end's
+                self.ledges.retain(|l| l.vertex != vertex);
                 true
             }
             _ => false,
@@ -3348,6 +3381,9 @@ pub struct Reads<'a> {
     /// The rule of the blend's ends ([`crate::BlendOptions::ends`]): [`crate::EndStyle::AsBefore`] or,
     /// for either other style, the square end (a run-on is built from it, [`crate::straight_on`]).
     pub ends: crate::EndStyle,
+    /// The pairs of vertices made of one by opening a line two rounds touch along
+    /// ([`crate::BlendOptions`], row `PF10807`).
+    pub opened: &'a [[VertexId; 2]],
 }
 
 /// Reads of these proofs under the default [`SurfaceExtension`].
@@ -3358,6 +3394,7 @@ impl From<Proofs> for Reads<'_> {
             extension: SurfaceExtension::default(),
             listed: &[],
             ends: crate::EndStyle::AsBefore,
+            opened: &[],
         }
     }
 }
@@ -3855,6 +3892,7 @@ fn plan_body(
         extension,
         listed,
         ends: style,
+        opened,
     } = reads;
     let earlier = Earlier {
         stops: style.stops(),
@@ -5273,6 +5311,7 @@ fn plan_body(
         ledges: Vec::new(),
         extension,
         listed: listed.to_vec(),
+        opened: opened.to_vec(),
         chamfers: (asks.iter().enumerate())
             .filter(|(_, a)| a.section == Section::Chord)
             .map(|(i, _)| i)
@@ -8494,7 +8533,8 @@ fn past_end_faces(
                     return Ok(false);
                 }
                 let asked: BTreeSet<EdgeId> = bend_of.keys().copied().collect();
-                return cut_in_turn(body, &asked, run, [l, other], x, v, budget, stop);
+                let over = rolled.iter().any(|r| run.covers(r.edge));
+                return cut_in_turn(body, &asked, (run, over), [l, other], x, v, budget, stop);
             }
             Ok(b0.dot(b1) <= 0.0)
         }
@@ -8508,7 +8548,8 @@ fn past_end_faces(
 /// the blend in turn, each up to the fold:
 /// - the blend ends at `v`: at a turn onto another of the `asked` edges, the turn ends the rail;
 /// - the crease trim, which otherwise cuts a rail that leaves across a crease, does not take some
-///   corner of the request ([`crate::crease::takes_corner`]);
+///   corner of the request ([`crate::crease::takes_corner`]), or a side of the run rolled over
+///   (the second of `run`): that trim's ball stays between the edge's own faces (row `PF10980`);
 /// - `fold` is a line that meets the blend once, strictly between its rails.
 ///
 /// `false` too where the last is not read in closed form: a blend that is no plane or cylinder
@@ -8517,7 +8558,7 @@ fn past_end_faces(
 fn cut_in_turn(
     body: &Brep,
     asked: &BTreeSet<EdgeId>,
-    run: &Run,
+    (run, over): (&Run, bool),
     ls: [&Leave; 2],
     fold: EdgeId,
     v: VertexId,
@@ -8539,7 +8580,7 @@ fn cut_in_turn(
             let (on, others) = at(w);
             crate::crease::takes_corner(body, &on, &others, w)
         });
-    if trimmed || !matches!(at(v).0[..], [e] if run.covers(e)) {
+    if (trimmed && !over) || !matches!(at(v).0[..], [e] if run.covers(e)) {
         return Ok(false);
     }
     let (

@@ -31,6 +31,7 @@ mod curved;
 mod loose;
 pub mod made;
 mod mesh;
+mod net_lid;
 mod past_trims;
 mod planar;
 mod pole_patch;
@@ -40,11 +41,11 @@ mod wreck;
 
 use core::fmt;
 
+use scx_base::hash::Rng;
 use scx_brep::{Draft, TableFull};
 use scx_curve::{Curve2, CurveError, Line2};
 use scx_num::domain::UvDomain;
 use scx_num::frame::{Frame, Sense};
-use scx_num::hash::Rng;
 use scx_num::units::{Length, Resolution};
 use scx_num::vector2d::{Point2, Vec2};
 use scx_num::vector3d::{Point3, Vec3};
@@ -53,6 +54,7 @@ use scx_surface::{PcurveError, SurfaceError};
 pub use bowed_prism::bowed_prism;
 pub use check::Invariant;
 pub use loose::loose;
+pub use net_lid::net_lid;
 pub use past_trims::{past_trims, past_trims_over};
 pub use pole_patch::{POLE_PATCH_L, pole_patch};
 pub use shell::quarter_shell;

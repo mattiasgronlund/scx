@@ -1696,16 +1696,18 @@ type PushFn<'a, 'f> = dyn FnMut(
 /// and a `Near` one is where the edge would otherwise be found only by cells shrinking to
 /// the required width along it. A cell on a bounded end of its surface's domain (a
 /// sphere's pole, a cone's apex) is not: that end is no edge, and the least may sit on it
-/// with the partials nonzero.
+/// with the partials nonzero. A cell that ends on a crease is read past it ([`past_steps`]): a
+/// ridge is nearest with no partial vanishing, each side's of one sign (PF10912).
 fn no_inner_least(c: &Cell<'_>, other: &Extent3d) -> bool {
     if c.side != UvSide::Near || on_domain_end(c) {
         return false;
     }
     let s = c.face.surface();
+    let over = past_steps(c);
     let (Some(x), Some(y), Some(z)) = (
-        s.along(Vec3::X, c.uv),
-        s.along(Vec3::Y, c.uv),
-        s.along(Vec3::Z, c.uv),
+        s.along(Vec3::X, over),
+        s.along(Vec3::Y, over),
+        s.along(Vec3::Z, over),
     ) else {
         return false;
     };
@@ -1736,6 +1738,14 @@ fn no_inner_least(c: &Cell<'_>, other: &Extent3d) -> bool {
     let (a, b) = (part(du), part(dv));
     let mix = |u: Ivl, v: Ivl| a * u + b * v;
     sign(g([mix(x.du, x.dv), mix(y.du, y.dv), mix(z.du, z.dv)]))
+}
+
+/// The box a cell's partials are read over: past a side on a line where one may step
+/// ([`Surface::past_steps`]), so that of the cells meeting there one holds both sides' partials.
+/// Not in a direction with a period, whose sides stay.
+fn past_steps(c: &Cell<'_>) -> Extent2d {
+    let region = c.face.uv_box().unwrap_or(c.uv);
+    c.face.surface().past_steps(c.uv, region)
 }
 
 /// Whether cell `c` reaches a bounded end of its surface's domain.
@@ -2487,6 +2497,13 @@ fn search_within<'a>(
                 let round = ROUND * (scale(&pa.bx()) + scale(&pb.bx()));
                 lo = lo.max(g * (1.0 - ROUND) - round);
             }
+            if lo <= enough
+                && lo < best.upper
+                && let Some(g) = heap.discs.gap(&pa, &pb, budget, stop)?
+            {
+                let round = ROUND * (scale(&pa.bx()) + scale(&pb.bx()));
+                lo = lo.max(g * (1.0 - ROUND) - round);
+            }
             if lo < best.upper {
                 let along = axis.gap(&pa, &pb, false).filter(|&g| g > telling);
                 lo = lo.max(along.unwrap_or(0.0));
@@ -2820,6 +2837,8 @@ struct Queue<'a> {
     nested: nested::Nested,
     /// The tube bounds of the faces and edges of the pairs ([`tube`]).
     tubes: tube::Tubes,
+    /// The discs of their plane faces, for a cap beside another plane face.
+    discs: profile::Discs,
 }
 
 impl<'a> Queue<'a> {
@@ -2831,6 +2850,7 @@ impl<'a> Queue<'a> {
             queued: 0,
             nested: nested::Nested::default(),
             tubes: tube::Tubes::default(),
+            discs: profile::Discs::default(),
         }
     }
 

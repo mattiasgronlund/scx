@@ -57,6 +57,9 @@ pub struct ReadOptions {
     pub proved_to: ProvedTo,
     /// What a surface model of closed shells is read as ([`ClosedModels`], PF7473).
     pub closed_models: ClosedModels,
+    /// Optional lower limit on the total samples imported from point clouds in one file.
+    /// The default is [the reader's limit](tessellated::MAX_CLOUD_POINTS).
+    pub max_scan_points: Option<usize>,
 }
 
 /// What a `SHELL_BASED_SURFACE_MODEL` whose shells are all `CLOSED_SHELL`s is read as, where
@@ -111,6 +114,14 @@ pub enum ProvedTo {
 }
 
 impl ReadOptions {
+    /// Limit [import](crate::import) to `max_points` across all clouds. One that
+    /// does not fit gives [`TooMany`](tessellated::TessellatedError::TooMany).
+    #[must_use]
+    pub const fn limiting_scan_points(mut self, max_points: usize) -> Self {
+        self.max_scan_points = Some(max_points);
+        self
+    }
+
     /// These options, assuming `units` where a context names none.
     #[must_use]
     pub const fn assuming_units(mut self, units: Units) -> Self {
@@ -794,6 +805,18 @@ pub(crate) fn read_with(
         mapped.extend(i.mapped_by.iter().copied());
     }
     let read = bodies.iter().chain(&layers).chain(&construction);
+    // Protocol declarations do not change the geometry read. Report a local
+    // surface outside the declared edition once, with its first face.
+    if declared.protocol == protocol::Protocol::Ap242(Some(protocol::Ap242Edition::First)) {
+        use crate::geom::refined::{LOCAL, RATIONAL};
+        let mut faces = read.clone().flat_map(|b| &b.shells).flat_map(|s| &s.faces);
+        if let Some(f) = faces.find(|f| matches!(f.surface_kind.as_str(), LOCAL | RATIONAL)) {
+            warnings.push(ImportWarning::LocalSplineInFirstEdition {
+                face: f.entity,
+                surface: f.surface,
+            });
+        }
+    }
     let read = read.map(|b| b.entity);
     let files = tree.parts.iter().flat_map(|p| &p.external_files);
     let mut taken = unused::Taken {
