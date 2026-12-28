@@ -748,10 +748,10 @@ impl Extent1d {
             map = wrap(lo, hi, period.abs(), v);
         }
 
-        // Within some roundings of a limit, or of the start's limit one period up, the rounded
+        // Within some roundings of a limit, or of the start's limits one period up, the rounded
         // place does not tell: the exact distances of `v`'s copies do.
         let near = 2.0 * EFF_ZERO + 4.0 * f64::EPSILON * (self.min.abs() + self.max.abs() + zero);
-        let limits = [self.min - zero, self.max + zero, hi - zero];
+        let limits = [self.min - zero, self.max + zero, hi - zero, hi + zero];
         let close = limits.iter().any(|limit| (map - limit).abs() <= near);
         let mut kept_down = false;
         if close {
@@ -1112,6 +1112,9 @@ mod tests {
             ),
             (0.0, 1.0, 6.500_001, 1.1, 1e-6, true),
             (0.0, 1.0, 23.000_000_01, 1.1, 1e-8, true),
+            // at the tolerance above the start's copy one period up
+            (0.0, 0.25, 1.000_000_1, 1.0, 1e-7, true),
+            (0.0, 0.25, 1.1, 1.0, 0.1, true),
             (
                 -4_338_114.011_467_238,
                 -4_338_108.179_890_603,
