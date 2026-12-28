@@ -327,6 +327,7 @@ This is the only catalogue of the bugs we have found in solidcore ("the pin"), a
 - [`distance-along-a-leaning-cope-reads-far`](#distance-along-a-leaning-cope-reads-far): the distance from a tube to a cope whose gap changes by 1e-3 along its end is read 4.7e-5 too far.
 - [`distance-along-a-close-cope-undecided`](#distance-along-a-close-cope-undecided): the certified distance from a tube to one coped round it is given up undecided.
 - [`global-solver-reads-wrong-objects`](#global-solver-reads-wrong-objects): the global solver's maximum, ray and parameter answers are wrong for some set-ups.
+- [`nodes-only-solutions-all-the-same`](#nodes-only-solutions-all-the-same): any two solutions that only name tree nodes count as the same one.
 - [`point-before-voxel-grid-goes-to-last-cell`](#point-before-voxel-grid-goes-to-last-cell): a point just before a voxel grid is put in its last cell, not its first.
 - [`distance-to-skew-box-assumes-square`](#distance-to-skew-box-assumes-square): the distance from a point to a skewed box is wrong.
 - [`axis-of-two-close-boxes-lost`](#axis-of-two-close-boxes-lost): the axis between two nearby boxes is always +z when they are close.
@@ -3285,6 +3286,17 @@ Evidence: `crates/scx-surfacing/tests/g2_corner_stitch.rs` `a_long_setback_keeps
 - scx: right.
 - Evidence: `pin_defects::ht_voxels`; `truth_tv14.rs` in `scx-algo`, `a_point_before_the_box_is_in_the_first_voxel`; research 83 §9.
 - Seen: pin 22d4cd3e4c and earlier. Fixed in the pin at #33810 (pin 0c0da31e54): a point before the grid goes to its first cell. The infinite cell ends near the limit of `f64` remain.
+
+### `nodes-only-solutions-all-the-same`
+
+**Any two solutions that only name tree nodes count as the same one.**
+
+- Input: two `SolutionType::NodesOnly` solutions that name different nodes of a tree.
+- Truth: the nodes are all that such a solution says, so two that name other nodes are different.
+- solidcore (by reading, geom/solution_array.rs `is_equal_in`, geom/global_solver.rs `identical_solutions_in`): the counts, the types, the objects, the values and the parameters are compared, not the nodes. A nodes-only solution has no objects, no parameters and the value 0, so any two are equal, and a sorted insertion keeps one. `GlobalSolver::local_solve`, which makes them, adds them unsorted and keeps all.
+- scx: the nodes of nodes-only solutions are compared too.
+- Evidence: scx-algo `solution_truth.rs` `solutions_that_name_other_nodes_are_not_the_same`.
+- Row: none (scx right). Seen: current pin.
 
 ### `distance-along-a-leaning-cope-reads-far`
 

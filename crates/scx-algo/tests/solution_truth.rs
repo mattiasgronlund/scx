@@ -346,7 +346,7 @@ fn equality_follows_kind_objects_values_and_parameters() {
 
 /// Two nodes-only solutions are the same only when they name the same nodes: the nodes are all
 /// that such a solution says. Those of a point only say where it was found, and two finds of one
-/// point stay one solution.
+/// point stay one solution (`bug:nodes-only-solutions-all-the-same`).
 #[test]
 fn solutions_that_name_other_nodes_are_not_the_same() {
     let mut tree = SplitTree::new();
