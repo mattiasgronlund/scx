@@ -357,6 +357,7 @@ This is the only catalogue of the bugs we have found in solidcore ("the pin"), a
 - [`arc-almost-straight-bends-the-wrong-way`](#arc-almost-straight-bends-the-wrong-way): an arc to a point 1e-9 to 1e-7 off straight ahead can get a wrong radius, even a negative one.
 - [`flat-boxes-that-cross-far-out-called-disjoint`](#flat-boxes-that-cross-far-out-called-disjoint): two flat boxes that cross far from the origin are said to be apart.
 - [`spans-that-meet-past-the-seam-become-a-point`](#spans-that-meet-past-the-seam-become-a-point): two spans of a circle that together cover it give the point where they meet.
+- [`periodic-place-drifts`](#periodic-place-drifts): a value many periods out is moved to a wrong place in its interval, 1 % of a period off at 2^46.5 periods.
 
 - [`unit-of-extreme-vector`](#unit-of-extreme-vector): the unit vector of a very long or non-finite vector is zero or NaN, with no error.
 - [`utilities-overflow-silently`](#utilities-overflow-silently): distances, feet and intersections of points, lines and planes overflow silently.
@@ -3477,6 +3478,17 @@ Evidence: `crates/scx-surfacing/tests/g2_corner_stitch.rs` `a_long_setback_keeps
 - solidcore: `[0.5, 0.5]`, a point; it takes the full period only where the spans overlap by more than its scaled zero.
 - scx: the full period, also where the ends meet to the scaled zero, as for the other cases of the same function.
 - Evidence: `pin_defects::pe_add_interval`; scx-num `periodic_extent1d::tests::two_spans_across_the_seam_that_meet_are_the_full_period`.
+- Row: none (scx right). Seen: current pin.
+
+### `periodic-place-drifts`
+
+**A value many periods out is moved to a wrong place in its interval.**
+
+- Input: `Extent1d::periodic_wrap` of 140737582803238.6 on `[-0.7, 0.7]`; `contains_periodic_value` of -998976.4 on `[1023.1, 1023.6]` at period 1.
+- Truth: the value less a whole number of periods, in exact arithmetic: 0.2027 and 1023.6 (less 2.3e-11).
+- solidcore: 0.1875, which is 0.015 off, and 1023.599999886, which is 1.1e-7 off. The count times the period rounds, and the period is taken again from the rounded ends of its interval. (The numbers are of scx's copy of it before the repair, which gave the pin's bits on every recorded input.)
+- scx: the place worked out from the value itself with one rounding.
+- Evidence: `pin_defects::e1_periodic_value`, `e1_periodic_boundary`, `e1_are_disjoint_periodic`, `e1_intersect_periodic`, `e1_point_inversion`, `e2_contains_periodic_point`, `end_clamp_vector`.
 - Row: none (scx right). Seen: current pin.
 
 ### `unit-of-extreme-vector`

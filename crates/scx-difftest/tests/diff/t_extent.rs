@@ -957,6 +957,7 @@ holds!(e1_value_tol, e1_value_tol_law, |a: I, v: f64, t: f64| xe1(
 diff!(
     e1_are_disjoint_periodic,
     recorded,
+    pin_defect = crate::pin_defects::e1_are_disjoint_periodic,
     |a: I, b: I, p: f64, t: f64| {
         m::e1(a)
             .zip(m::e1(b))
@@ -981,6 +982,7 @@ diff!(
 diff!(
     e1_periodic_value,
     recorded,
+    pin_defect = crate::pin_defects::e1_periodic_value,
     |a: I, v: f64, p: f64, t: f64| m::e1(a).map(|e| (
         e.clamp_periodic_value(v, p, t),
         e.contains_periodic_value(v, p, t),
@@ -989,6 +991,7 @@ diff!(
 diff!(
     e1_periodic_boundary,
     recorded,
+    pin_defect = crate::pin_defects::e1_periodic_boundary,
     |a: I, v: f64, p: f64, t: f64| m::e1(a).map(|e| e.is_value_on_periodic_boundary(v, p, t))
 );
 diff!(end_new_get, recorded, |d: usize, i: usize, a: I| m::e1(a)
@@ -1002,6 +1005,7 @@ diff!(end_new_get, recorded, |d: usize, i: usize, a: I| m::e1(a)
 diff!(
     end_clamp_vector,
     recorded,
+    pin_defect = crate::pin_defects::end_clamp_vector,
     |a: I, b: I, vals: List<f64>, per: Option<bool>, counts: bool| {
         m::e1(a).zip(m::e1(b)).map(|(e, f)| {
             let n = m::end(vec![e, f]);
@@ -1141,6 +1145,7 @@ holds!(e2_classify_point, e2_classify_point_law, |a: R,
 diff!(
     e2_contains_periodic_point,
     recorded,
+    pin_defect = crate::pin_defects::e2_contains_periodic_point,
     |a: R, p: P, u: f64, v: f64, t: f64| m::e2(a).map(|e| e.contains_periodic_point(
         m::p2(p),
         u,
