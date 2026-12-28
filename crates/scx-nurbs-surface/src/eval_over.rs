@@ -84,7 +84,7 @@ impl<const D: usize> NurbsSurface<D> {
     /// holds the home of each of its points, and the exact copy of each that lies in the domain,
     /// but for a rounding at the domain's ends, where `side` picks the end. `None` for a range too
     /// many periods out for its copy to be told ([`NurbsSurface::copies_met`]), or so far from the
-    /// domain that a difference overflows.
+    /// domain that a difference, or its turns' product, overflows.
     fn parts<T: Ranged>(&self, axis: ParamAxis, t: T, side: Approach) -> Option<Vec<(usize, T)>> {
         let kv = self.knot_vector(axis);
         if self.period(axis).is_none() {
@@ -124,6 +124,10 @@ impl<const D: usize> NurbsSurface<D> {
         }
         if let Some(wrapped) = wrapped {
             for (k, (a, b)) in [turns, turns + 1.0].into_iter().zip(wrapped) {
+                // The turns' product overflows near the largest number: no copy is told.
+                if a.is_nan() || b.is_nan() {
+                    return None;
+                }
                 let part = moved(k);
                 let (lo, hi) = part.ends();
                 if lo <= b && a <= hi {
@@ -607,6 +611,33 @@ mod tests {
                         assert!(r.lo <= p.hi && p.lo <= r.hi, "{t}: {r:?} {p:?}");
                     }
                 }
+            }
+        }
+    }
+
+    /// A range whose turns' product overflows, on a domain near the largest number, is undefined:
+    /// moved by such a product it met no span, and lost the value at `x`.
+    #[test]
+    fn a_range_moved_by_an_overflowing_product_is_undefined() {
+        let [a, mid, b] = [
+            6.813256966046479e307,
+            6.813256994268746e307,
+            6.813257022491014e307,
+        ];
+        let u = KnotVector::new(1, vec![a, a, mid, b, b]).unwrap();
+        let v = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let points = [0.0, 1.0, 0.0]
+            .into_iter()
+            .flat_map(|x| [0.0, 1.0].map(|z| [x, 0.0, z]))
+            .collect();
+        let net = NurbsSurface::new(u, v, Net::new(3, 2, points).unwrap(), None).unwrap();
+        let s = net.with_period(crate::ParamAxis::U).unwrap();
+        let (lo, hi) = (-1.116367435597192e308, -1.1163674299527386e308);
+        let x = -1.1163674327749654e308;
+        for side in SIDES {
+            assert_eq!(s.point_over([x, 0.5], side)[0], 1.0);
+            for g in s.point_over([Ivl::new(lo, hi), Ivl::from(0.5)], side) {
+                assert!(g.lo == f64::NEG_INFINITY && g.hi == f64::INFINITY, "{g:?}");
             }
         }
     }
