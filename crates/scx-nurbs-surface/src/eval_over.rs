@@ -616,7 +616,8 @@ mod tests {
     }
 
     /// A range whose turns' product overflows, on a domain near the largest number, is undefined:
-    /// moved by such a product it met no span, and lost the value at `x`.
+    /// moved by such a product it meets no span, and the places of its two ends alone do not hold
+    /// the value at `x`.
     #[test]
     fn a_range_moved_by_an_overflowing_product_is_undefined() {
         let [a, mid, b] = [
