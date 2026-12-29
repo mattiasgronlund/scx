@@ -3,7 +3,7 @@
 //! inside the circle through three, and the orientation of four points in space, as signs
 //! that are exact for every finite double input.
 //!
-//! Each predicate has three stages, and each stage returns only a sign that it has proved:
+//! Each predicate has four stages, and each stage returns only a sign that it has proved:
 //!
 //! - **Filter.** The determinant in floats, its sign returned when it clears the static bound
 //!   of Shewchuk's adaptive predicates ("Adaptive Precision Floating-Point Arithmetic and Fast
@@ -13,8 +13,16 @@
 //! - **Whole numbers.** The coordinates as whole numbers of one power of two, each below `2^60`
 //!   in size, and the determinant exactly, in integers. Almost all near-degenerate inputs of a
 //!   model fit: the last bits of their coordinates are at most 60 places below the largest one.
+//! - **Digits.** The same with wider whole numbers, as two or four digits of 60 bits. Two digits
+//!   take coordinates (zero apart) whose exponents differ by at most 66, for example `6.1e-17`,
+//!   the cosine of a right angle in floats, beside 8000. Four digits take a difference of at
+//!   most 186, for example `1e-55` beside 10.
 //! - **Expansions.** The determinant exactly, in the crate's own expansions, whose terms carry
-//!   their own exponents, so no difference or product rounds, overflows or underflows.
+//!   their own exponents, so no difference or product rounds, overflows or underflows. They
+//!   decide the rest, for example `1e-60` beside 10, and are slow: they use the heap.
+//!
+//! Before the whole numbers, a comparison of the coordinates finds the usual ties: a line along
+//! an axis, a plane square to an axis, a rectangle along the axes.
 //!
 //! So the result is the exact sign, a function of the input bits alone, the same on every
 //! target.
@@ -65,7 +73,14 @@ pub fn orient2d(a: Point2, b: Point2, c: Point2) -> Ordering {
             return Ordering::Less;
         }
     }
-    orient2d_whole(a, b, c).unwrap_or_else(|| orient2d_exact(a, b, c))
+    // Where each product has a factor of zero, the determinant vanishes: a line along an axis,
+    // or a point that is equal to `c`.
+    if (a.x == c.x || b.y == c.y) && (a.y == c.y || b.x == c.x) {
+        return Ordering::Equal;
+    }
+    orient2d_whole(a, b, c)
+        .or_else(|| orient2d_wide(a, b, c))
+        .unwrap_or_else(|| orient2d_exact(a, b, c))
 }
 
 /// Orientation of the directed edge `a b` against `q + (ε, ε²)` for
@@ -146,7 +161,9 @@ pub fn incircle(a: Point2, b: Point2, c: Point2, d: Point2) -> Ordering {
     if paired(a.x, b.x, c.x, d.x) && paired(a.y, b.y, c.y, d.y) {
         return Ordering::Equal;
     }
-    incircle_whole(a, b, c, d).unwrap_or_else(|| incircle_exact(a, b, c, d))
+    incircle_whole(a, b, c, d)
+        .or_else(|| incircle_wide(a, b, c, d))
+        .unwrap_or_else(|| incircle_exact(a, b, c, d))
 }
 
 /// [`incircle`] in whole numbers, or `None` where the coordinates do not fit.
@@ -218,7 +235,14 @@ pub fn orient3d(a: Point3, b: Point3, c: Point3, d: Point3) -> Ordering {
             return Ordering::Less;
         }
     }
-    orient3d_whole(a, b, c, d).unwrap_or_else(|| orient3d_exact(a, b, c, d))
+    // On a plane square to an axis, a column of the determinant is zero.
+    let flat = |w: f64, x: f64, y: f64, z: f64| w == x && w == y && w == z;
+    if flat(a.x, b.x, c.x, d.x) || flat(a.y, b.y, c.y, d.y) || flat(a.z, b.z, c.z, d.z) {
+        return Ordering::Equal;
+    }
+    orient3d_whole(a, b, c, d)
+        .or_else(|| orient3d_wide(a, b, c, d))
+        .unwrap_or_else(|| orient3d_exact(a, b, c, d))
 }
 
 /// [`orient3d`] in whole numbers, or `None` where the coordinates do not fit.
@@ -405,6 +429,247 @@ fn split(m: i128) -> (i64, i64) {
 
 fn mul(a: i64, b: i64) -> i128 {
     i128::from(a) * i128::from(b)
+}
+
+// The wide stage. A number is an array of digits in base `2^DIGIT`, the lowest first: `[i64; N]`
+// is the sum of `d[i] * 2^(DIGIT * i)`. An `[i128; P]` is the same sum before its carries, a sum
+// of columns. The digits can have a sign, so one number has more than one form.
+//
+// The bounds, for a number `N` of digits up to 4 (`P = 2 N` for a product of two differences):
+//
+// - A coordinate is below `2^(60 N - 1)` in size and its digits are below `2^60`. So a
+//   difference is below `2^(60 N)` and its digits are below `2^61`.
+// - A column of `x x + y y` or of `p q - r s` has at most `2 N` products below `2^122`, so it
+//   is below `2^125`. The number is below `2^(120 N + 1)`, thus `carried` gives a top digit of
+//   at most `2^61` in size, and other digits from 0 up to `2^60`.
+// - A column of the determinant has at most `6 N` products for `incircle` and `3 N` for
+//   `orient3d`, each at most `2^122`. So it is at most `24 * 2^122`, and there is room for the
+//   carry, which is below `2^68`.
+
+/// The number of bits of a digit in the wide stage.
+const DIGIT: u32 = 60;
+
+/// The `DIGIT` low bits.
+const DIGIT_BITS: i128 = (1 << DIGIT) - 1;
+
+/// The largest spread of exponents, from [`span`], for coordinates of `n` digits: a coordinate
+/// is then below `2^(53 + spread) = 2^(DIGIT * n - 1)` in size.
+const fn most_spread(n: u32) -> u32 {
+    DIGIT * n - 1 - 53
+}
+
+/// `(e, m)` with `|x| = m * 2^(e - 1075)`, `1 <= e` and `m < 2^53`, for a finite `x`. Zero gives
+/// `(1, 0)`.
+#[allow(clippy::cast_possible_truncation)]
+fn parts(x: f64) -> (u32, u64) {
+    let bits = x.to_bits();
+    let field = (bits >> 52) as u32 & 0x7ff;
+    let fraction = bits & ((1 << 52) - 1);
+    if field == 0 {
+        (1, fraction)
+    } else {
+        (field, fraction | (1 << 52))
+    }
+}
+
+/// The least exponent `e` of [`parts`] over the coordinates that are not zero, and the distance
+/// from it up to the largest exponent. `None` where a coordinate is not finite.
+fn span(v: &[f64]) -> Option<(u32, u32)> {
+    let (mut least, mut most) = (0x7ff, 1);
+    for &x in v {
+        let (e, m) = parts(x);
+        least = least.min(if m == 0 { 0x7ff } else { e });
+        most = most.max(e);
+    }
+    (most < 0x7ff).then_some((least, most.saturating_sub(least)))
+}
+
+/// The whole number `x * 2^(1075 - least)`, for an `x` among the coordinates that gave `least` in
+/// [`span`] with a spread of at most `most_spread(N)`. Each digit is below `2^DIGIT` in size. No
+/// digit has the sign opposite to `x`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+fn digits<const N: usize>(x: f64, least: u32) -> [i64; N] {
+    let (e, m) = parts(x);
+    // Zero can have an exponent below `least`.
+    let place = e.saturating_sub(least);
+    let shifted = i128::from(m) << (place % DIGIT);
+    let (high, low) = ((shifted >> DIGIT) as i64, (shifted & DIGIT_BITS) as i64);
+    let (high, low) = if x.is_sign_negative() {
+        (-high, -low)
+    } else {
+        (high, low)
+    };
+    let at = (place / DIGIT) as usize;
+    // Where there is no digit `at + 1`, `high` is zero: the number is below `2^(DIGIT * N - 1)`.
+    core::array::from_fn(|i| {
+        if i == at {
+            low
+        } else if i == at + 1 {
+            high
+        } else {
+            0
+        }
+    })
+}
+
+/// The number `a - b`, digit by digit.
+fn minus<const N: usize>(mut a: [i64; N], b: [i64; N]) -> [i64; N] {
+    for (a, b) in a.iter_mut().zip(b) {
+        *a -= b;
+    }
+    a
+}
+
+/// Adds the number `a * b` to `sum`, for `P >= N + M - 1`.
+fn add_product<const N: usize, const M: usize, const P: usize>(
+    sum: &mut [i128; P],
+    a: &[i64; N],
+    b: &[i64; M],
+) {
+    for (i, &a) in a.iter().enumerate() {
+        for (j, &b) in b.iter().enumerate() {
+            if let Some(s) = sum.get_mut(i + j) {
+                *s += mul(a, b);
+            }
+        }
+    }
+}
+
+/// The number `sum`, after its carries. Each digit is from 0 up to `2^DIGIT`, but the top digit
+/// also takes the last carry, so it can be larger or negative.
+#[allow(clippy::cast_possible_truncation)]
+fn carried<const P: usize>(sum: &[i128; P]) -> [i64; P] {
+    let mut d = [0; P];
+    let mut carry = 0;
+    for (d, s) in d.iter_mut().zip(sum) {
+        let s = s + carry;
+        *d = (s & DIGIT_BITS) as i64;
+        carry = s >> DIGIT;
+    }
+    if let Some(top) = d.last_mut() {
+        *top += (carry << DIGIT) as i64;
+    }
+    d
+}
+
+/// The sign of the number `sum`: it is `carry * 2^(DIGIT * P)` and a rest that is not negative
+/// and below `2^(DIGIT * P)`.
+fn sign_of<const P: usize>(sum: &[i128; P]) -> Ordering {
+    let (mut carry, mut rest) = (0, 0);
+    for s in sum {
+        let s = s + carry;
+        rest |= s & DIGIT_BITS;
+        carry = s >> DIGIT;
+    }
+    carry.cmp(&0).then(rest.cmp(&0))
+}
+
+/// The number `p * q - r * s`, for `P = 2 N`.
+fn cross<const N: usize, const P: usize>(
+    p: &[i64; N],
+    q: &[i64; N],
+    r: &[i64; N],
+    s: &[i64; N],
+) -> [i128; P] {
+    let mut sum = [0; P];
+    add_product(&mut sum, p, q);
+    add_product(&mut sum, &r.map(|r| -r), s);
+    sum
+}
+
+/// [`orient2d`] in digits, or `None` where the coordinates do not fit in four of them.
+#[inline(never)]
+fn orient2d_wide(a: Point2, b: Point2, c: Point2) -> Option<Ordering> {
+    let v = [a.x, a.y, b.x, b.y, c.x, c.y];
+    let (least, spread) = span(&v)?;
+    if spread <= most_spread(2) {
+        Some(orient2d_digits::<2, 4>(v, least))
+    } else if spread <= most_spread(4) {
+        Some(orient2d_digits::<4, 8>(v, least))
+    } else {
+        None
+    }
+}
+
+/// The sign of [`orient2d`] for coordinates of `N` digits, `P = 2 N`.
+fn orient2d_digits<const N: usize, const P: usize>(v: [f64; 6], least: u32) -> Ordering {
+    let [ax, ay, bx, by, cx, cy] = v.map(|x| digits::<N>(x, least));
+    let (ax, ay) = (minus(ax, cx), minus(ay, cy));
+    let (bx, by) = (minus(bx, cx), minus(by, cy));
+    sign_of::<P>(&cross(&ax, &by, &ay, &bx))
+}
+
+/// [`incircle`] in digits, or `None` where the coordinates do not fit in four of them.
+#[inline(never)]
+fn incircle_wide(a: Point2, b: Point2, c: Point2, d: Point2) -> Option<Ordering> {
+    let v = [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y];
+    let (least, spread) = span(&v)?;
+    if spread <= most_spread(2) {
+        Some(incircle_digits::<2, 4, 8>(v, least))
+    } else if spread <= most_spread(4) {
+        Some(incircle_digits::<4, 8, 16>(v, least))
+    } else {
+        None
+    }
+}
+
+/// The sign of [`incircle`] for coordinates of `N` digits, `P = 2 N` and `Q = 4 N`.
+fn incircle_digits<const N: usize, const P: usize, const Q: usize>(
+    v: [f64; 8],
+    least: u32,
+) -> Ordering {
+    let [ax, ay, bx, by, cx, cy, dx, dy] = v.map(|x| digits::<N>(x, least));
+    let (ax, ay) = (minus(ax, dx), minus(ay, dy));
+    let (bx, by) = (minus(bx, dx), minus(by, dy));
+    let (cx, cy) = (minus(cx, dx), minus(cy, dy));
+    let mut det = [0; Q];
+    // Adds `(x * x + y * y) * (p * q - r * s)`.
+    let mut row = |x: &[i64; N], y: &[i64; N], p, q, r, s| {
+        let mut lift = [0; P];
+        add_product(&mut lift, x, x);
+        add_product(&mut lift, y, y);
+        let cross: [i128; P] = cross::<N, P>(p, q, r, s);
+        add_product(&mut det, &carried(&lift), &carried(&cross));
+    };
+    row(&ax, &ay, &bx, &cy, &cx, &by);
+    row(&bx, &by, &cx, &ay, &ax, &cy);
+    row(&cx, &cy, &ax, &by, &bx, &ay);
+    sign_of(&det)
+}
+
+/// [`orient3d`] in digits, or `None` where the coordinates do not fit in four of them.
+#[inline(never)]
+fn orient3d_wide(a: Point3, b: Point3, c: Point3, d: Point3) -> Option<Ordering> {
+    let v = [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z];
+    let (least, spread) = span(&v)?;
+    if spread <= most_spread(2) {
+        Some(orient3d_digits::<2, 4, 6>(v, least))
+    } else if spread <= most_spread(4) {
+        Some(orient3d_digits::<4, 8, 12>(v, least))
+    } else {
+        None
+    }
+}
+
+/// The sign of [`orient3d`] for coordinates of `N` digits, `P = 2 N` and `Q = 3 N`.
+fn orient3d_digits<const N: usize, const P: usize, const Q: usize>(
+    v: [f64; 12],
+    least: u32,
+) -> Ordering {
+    let [ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz] = v.map(|x| digits::<N>(x, least));
+    let (ax, ay, az) = (minus(ax, dx), minus(ay, dy), minus(az, dz));
+    let (bx, by, bz) = (minus(bx, dx), minus(by, dy), minus(bz, dz));
+    let (cx, cy, cz) = (minus(cx, dx), minus(cy, dy), minus(cz, dz));
+    let mut det = [0; Q];
+    // Adds `z * (p * q - r * s)`.
+    let mut row = |z: &[i64; N], p, q, r, s| {
+        let cross: [i128; P] = cross::<N, P>(p, q, r, s);
+        add_product(&mut det, z, &carried(&cross));
+    };
+    row(&az, &bx, &cy, &cx, &by);
+    row(&bz, &cx, &ay, &ax, &cy);
+    row(&cz, &ax, &by, &bx, &ay);
+    sign_of(&det)
 }
 
 #[cfg(test)]
@@ -626,6 +891,276 @@ mod tests {
             }
         }
         assert!(fits.iter().all(|n| (2_000..18_000).contains(n)), "{fits:?}");
+    }
+
+    /// The cosine of a right angle in floats.
+    const COS_90: f64 = 6.123233995736766e-17;
+
+    fn spread(v: &[f64]) -> u32 {
+        span(v).unwrap().1
+    }
+
+    /// The three predicates through the digits, against the expansions.
+    fn check_digits(q: [Point3; 4]) -> [Option<Ordering>; 3] {
+        let [a, b, c, d] = q.map(|q| p(q.x, q.y));
+        let got = [
+            orient2d_wide(a, b, c),
+            incircle_wide(a, b, c, d),
+            orient3d_wide(q[0], q[1], q[2], q[3]),
+        ];
+        let want = [
+            orient2d_exact(a, b, c),
+            incircle_exact(a, b, c, d),
+            orient3d_exact(q[0], q[1], q[2], q[3]),
+        ];
+        for (got, want) in got.into_iter().zip(want) {
+            assert!(got.is_none_or(|got| got == want), "{q:?}");
+        }
+        got
+    }
+
+    #[test]
+    fn digits_hold_a_coordinate_exactly_up_to_the_largest_spread() {
+        let value = |d: [i64; 2]| (i128::from(d[1]) << DIGIT) + i128::from(d[0]);
+        let most = 2.0_f64.next_down();
+        for k in 0..=most_spread(2) {
+            for x in [1.0, most, 1.0 + f64::EPSILON] {
+                let m = (x / f64::EPSILON) as i128;
+                let x = x * pow2(k as i32);
+                let (least, spread) = span(&[1.0, 0.0, x]).unwrap();
+                assert_eq!((least, spread), (1023, k));
+                assert_eq!(value(digits(x, least)), m << k);
+                assert_eq!(value(digits(-x, least)), -(m << k));
+                assert_eq!(digits::<2>(0.0, least), [0, 0]);
+                assert_eq!(digits::<2>(-0.0, least), [0, 0]);
+                let [low, high, over @ ..] = digits::<4>(x, least);
+                assert_eq!((value([low, high]), over), (m << k, [0, 0]));
+            }
+        }
+        // The largest and the smallest number of four digits.
+        let k = most_spread(4) as i32;
+        let top = (1 << 59) - (1 << 6);
+        assert_eq!(digits(most * pow2(k), 1023), [0, 0, 0, top]);
+        assert_eq!(digits(-1.0, 1023), [-(1 << 52), 0, 0, 0]);
+        // Subnormal numbers have the exponent of the least normal number.
+        let tiny = f64::from_bits(1);
+        assert_eq!(span(&[tiny, 0.0, f64::MIN_POSITIVE]), Some((1, 0)));
+        assert_eq!(digits::<2>(-tiny, 1), [-1, 0]);
+        assert_eq!(span(&[f64::MAX, tiny]), Some((1, 2045)));
+        assert_eq!(spread(&[0.0, -0.0]), 0);
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(span(&[1.0, bad]), None);
+        }
+    }
+
+    /// The stage that takes a coordinate of each size beside 1, and the sign there.
+    #[test]
+    fn digits_take_a_spread_of_186_and_no_more() {
+        for (k, fits) in [(66, true), (67, true), (186, true), (187, false)] {
+            let far = pow2(k);
+            let (a, b, c, d) = (p(far, 1.0), p(1.0, 0.0), p(-1.0, -1.0), p(0.0, 1.0));
+            assert_eq!(orient2d_whole(a, b, c), None);
+            assert_eq!(orient2d_wide(a, b, c).is_some(), fits);
+            assert_eq!(incircle_wide(a, b, c, d).is_some(), fits);
+            let q = [a, b, c, d].map(|q| q3(q.x, q.y, q.x + 1.0));
+            assert_eq!(orient3d_wide(q[0], q[1], q[2], q[3]).is_some(), fits);
+            check_digits(q);
+            assert_eq!(orient2d(a, b, c), orient2d_exact(a, b, c));
+            assert_eq!(incircle(a, b, c, d), incircle_exact(a, b, c, d));
+        }
+    }
+
+    /// All signs of the largest coordinates, where the columns are the largest. The tests check
+    /// for overflow.
+    #[test]
+    fn digits_have_room_for_the_largest_coordinates() {
+        let most = 2.0_f64.next_down();
+        for k in [66, 186] {
+            for signs in 0..1_u32 << 12 {
+                let at = |i: u32| {
+                    let x = most * pow2(k);
+                    if signs >> i & 1 == 0 { x } else { -x }
+                };
+                let mut q = [0, 3, 6, 9].map(|i| q3(at(i), at(i + 1), at(i + 2)));
+                if signs % 3 == 0 {
+                    // The smallest number that keeps the spread, for the low digits.
+                    q[(signs % 4) as usize].x = 1.0;
+                }
+                assert!(check_digits(q).iter().all(Option::is_some));
+            }
+        }
+    }
+
+    /// Determinants of 1 and 2 beside a coordinate of `2^66` and `2^186`.
+    #[test]
+    fn digits_keep_the_low_bits_of_a_determinant() {
+        for far in [pow2(66), pow2(186)] {
+            for (y, want) in [
+                (1.0, Ordering::Less),
+                (0.0, Ordering::Equal),
+                (-1.0, Ordering::Greater),
+            ] {
+                let got = incircle_wide(p(1.0, 0.0), p(2.0, 0.0), p(far, y), p(0.0, 0.0));
+                assert_eq!(got, Some(want));
+                let (a, b, o) = (q3(1.0, 0.0, 0.0), q3(0.0, 1.0, 0.0), q3(0.0, 0.0, 0.0));
+                assert_eq!(orient3d_wide(b, a, q3(far, 0.0, y), o), Some(want));
+                assert_eq!(
+                    orient2d_wide(p(far, y), p(1.0, 0.0), p(0.0, 0.0)),
+                    Some(want)
+                );
+            }
+        }
+    }
+
+    /// The largest products cancel, and only a point that is moved by `s` gives the sign.
+    #[test]
+    fn digits_decide_after_the_high_digits_cancel() {
+        for far in [pow2(65), pow2(185)] {
+            for (s, want) in [
+                (1.0, Ordering::Greater),
+                (0.0, Ordering::Equal),
+                (-1.0, Ordering::Less),
+            ] {
+                // On `y = x`: the determinant is `s * far`.
+                let (a, b) = (p(far, far), p(2.0 * far, 2.0 * far));
+                assert_eq!(orient2d_wide(a, b, p(0.0, s)), Some(want));
+                // The corners of a square, the last one moved along the diagonal.
+                let (a, b, c) = (p(far, 0.0), p(far, far), p(0.0, far));
+                assert_eq!(incircle_wide(a, b, c, p(s, s)), Some(want));
+                // On the plane `z = x + y`.
+                let (a, b, c) = (
+                    q3(far, 0.0, far),
+                    q3(0.0, far, far),
+                    q3(far, far, 2.0 * far),
+                );
+                let got = orient3d_wide(b, a, c, q3(0.0, 0.0, s));
+                assert_eq!(got, Some(orient3d_exact(b, a, c, q3(0.0, 0.0, s))));
+                assert_eq!(got == Some(Ordering::Equal), s == 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn digits_hold_at_the_ends_of_the_exponent_range() {
+        let tiny = f64::from_bits(1);
+        let low = f64::MIN_POSITIVE;
+        for (unit, far) in [
+            (tiny, tiny),
+            (tiny, low * pow2(186)),
+            (3.0 * tiny, low * pow2(66)),
+            (f64::MAX * pow2(-186), f64::MAX),
+            (f64::MAX * pow2(-66), -f64::MAX),
+        ] {
+            for s in [-unit, 0.0, unit] {
+                let q = [
+                    q3(far, 0.0, unit),
+                    q3(0.0, far, -unit),
+                    q3(-far, unit, s),
+                    q3(s, -far, far),
+                ];
+                assert!(check_digits(q).iter().all(Option::is_some), "{q:?}");
+            }
+        }
+        let o = p(0.0, 0.0);
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(orient2d_wide(p(bad, 1.0), p(1.0, 2.0), o), None);
+            assert_eq!(incircle_wide(o, p(1.0, bad), p(1.0, 2.0), o), None);
+            let (a, o) = (q3(0.0, bad, 1.0), q3(0.0, 0.0, 0.0));
+            assert_eq!(orient3d_wide(a, o, o, o), None);
+        }
+    }
+
+    /// The usual input that the first stage cannot take: the cosine of a right angle beside 10.
+    #[test]
+    fn two_digits_take_the_cosine_of_a_right_angle_beside_a_model() {
+        let (a, b) = (p(COS_90, 10.0), p(7.3, 2.1));
+        let c = p(0.3 * 7.3, 10.0 - 0.3 * 7.9);
+        assert!((spread(&[a.x, a.y, b.x, b.y, c.x, c.y])) <= most_spread(2));
+        assert!(spread(&[COS_90, 8000.0]) <= most_spread(2));
+        assert_eq!(orient2d_whole(a, b, c), None);
+        assert_eq!(orient2d_wide(a, b, c), Some(orient2d_exact(a, b, c)));
+        assert_eq!(orient2d(a, b, c), orient2d_exact(a, b, c));
+
+        let on = |t: f64| p(10.0 * crate::fmath::cos(t), 10.0 * crate::fmath::sin(t));
+        let (b, c, d) = (on(0.3), on(1.1), on(2.7));
+        assert_eq!(incircle_whole(a, b, c, d), None);
+        assert_eq!(incircle_wide(a, b, c, d), Some(incircle_exact(a, b, c, d)));
+
+        let on = |x: f64, y: f64| q3(x, y, 0.3 * x + 0.7 * y);
+        let (a, b, c, d) = (on(COS_90, 10.0), on(7.3, 2.1), on(-3.7, 9.1), on(0.1, 0.2));
+        assert_eq!(orient3d_whole(a, b, c, d), None);
+        assert_eq!(orient3d_wide(a, b, c, d), Some(orient3d_exact(a, b, c, d)));
+    }
+
+    /// Points near a line, a circle and a plane, with coordinates of mixed exponents.
+    #[test]
+    fn digits_agree_with_the_exact_path_on_mixed_exponents() {
+        let mut rng = Rng::new(0x00d1_6175);
+        let mut taken = [[0_usize; 3]; 3];
+        for k in 0..100_000_i32 {
+            let unit = pow2(k % 1500 - 700);
+            let range = [40, 100, 160, 220][(k / 3 % 4) as usize];
+            let mut g = || rng.next_signed_unit() * pow2(-((rng.next_u64() % range) as i32));
+            let (u, v) = (g(), g());
+            let q: [Point3; 4] = [0; 4].map(|_| {
+                let (s, t) = (g(), g());
+                let (x, y, z) = match k % 3 {
+                    0 => (s, u * s + v, 0.0),
+                    // Near a circle through the origin.
+                    1 => (
+                        crate::fmath::sin(s),
+                        2.0 * crate::fmath::sin(s / 2.0) * crate::fmath::sin(s / 2.0),
+                        0.0,
+                    ),
+                    _ => (s, t, u * s + v * t),
+                };
+                q3(x * unit, y * unit, z * unit)
+            });
+            let v = q.map(|q| [q.x, q.y, q.z]);
+            let [a, b, c, d] = q.map(|q| p(q.x, q.y));
+            let (got, want, spread) = match k % 3 {
+                0 => (
+                    orient2d_wide(a, b, c),
+                    orient2d_exact(a, b, c),
+                    spread(v[..3].as_flattened()),
+                ),
+                1 => (
+                    incircle_wide(a, b, c, d),
+                    incircle_exact(a, b, c, d),
+                    spread(v.as_flattened()),
+                ),
+                _ => (
+                    orient3d_wide(q[0], q[1], q[2], q[3]),
+                    orient3d_exact(q[0], q[1], q[2], q[3]),
+                    spread(v.as_flattened()),
+                ),
+            };
+            assert_eq!(got, (spread <= most_spread(4)).then_some(want), "{q:?}");
+            let by = usize::from(spread > most_spread(2)) + usize::from(spread > most_spread(4));
+            taken[(k % 3) as usize][by] += 1;
+        }
+        assert!(taken.iter().flatten().all(|&n| n > 500), "{taken:?}");
+    }
+
+    /// The comparisons that find a tie, with each choice of equal coordinates and with values
+    /// whose products underflow.
+    #[test]
+    fn equal_coordinates_agree_with_the_exact_path() {
+        let values = [0.0, -0.0, COS_90, 10.0, 1e-300, -3.0];
+        let mut rng = Rng::new(0xe9_0a1);
+        let mut ties = [0_usize; 2];
+        for _ in 0..30_000 {
+            let mut g = || values[(rng.next_u64() % 6) as usize];
+            let q: [Point3; 4] = [0; 4].map(|_| q3(g(), g(), g()));
+            let [a, b, c, _] = q.map(|q| p(q.x, q.y));
+            let want = orient2d_exact(a, b, c);
+            assert_eq!(orient2d(a, b, c), want, "{q:?}");
+            ties[0] += usize::from(want == Ordering::Equal);
+            let want = orient3d_exact(q[0], q[1], q[2], q[3]);
+            assert_eq!(orient3d(q[0], q[1], q[2], q[3]), want, "{q:?}");
+            ties[1] += usize::from(want == Ordering::Equal);
+        }
+        assert!(ties.iter().all(|n| (2_000..28_000).contains(n)), "{ties:?}");
     }
 
     #[test]
