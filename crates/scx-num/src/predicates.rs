@@ -450,7 +450,7 @@ fn mul(a: i64, b: i64) -> i128 {
 const DIGIT: u32 = 60;
 
 /// The `DIGIT` low bits.
-const DIGIT_BITS: i128 = (1 << DIGIT) - 1;
+const DIGIT_BITS: i128 = (1 << 60) - 1;
 
 /// The largest spread of exponents, from [`span`], for coordinates of `n` digits: a coordinate
 /// is then below `2^(53 + spread) = 2^(DIGIT * n - 1)` in size.
@@ -494,11 +494,7 @@ fn digits<const N: usize>(x: f64, least: u32) -> [i64; N] {
     let place = e.saturating_sub(least);
     let shifted = i128::from(m) << (place % DIGIT);
     let (high, low) = ((shifted >> DIGIT) as i64, (shifted & DIGIT_BITS) as i64);
-    let (high, low) = if x.is_sign_negative() {
-        (-high, -low)
-    } else {
-        (high, low)
-    };
+    let (high, low) = if x < 0.0 { (-high, -low) } else { (high, low) };
     let at = (place / DIGIT) as usize;
     // Where there is no digit `at + 1`, `high` is zero: the number is below `2^(DIGIT * N - 1)`.
     core::array::from_fn(|i| {
@@ -565,7 +561,7 @@ fn sign_of<const P: usize>(sum: &[i128; P]) -> Ordering {
 }
 
 /// The number `p * q - r * s`, for `P = 2 N`.
-fn cross<const N: usize, const P: usize>(
+fn minor<const N: usize, const P: usize>(
     p: &[i64; N],
     q: &[i64; N],
     r: &[i64; N],
@@ -596,7 +592,7 @@ fn orient2d_digits<const N: usize, const P: usize>(v: [f64; 6], least: u32) -> O
     let [ax, ay, bx, by, cx, cy] = v.map(|x| digits::<N>(x, least));
     let (ax, ay) = (minus(ax, cx), minus(ay, cy));
     let (bx, by) = (minus(bx, cx), minus(by, cy));
-    sign_of::<P>(&cross(&ax, &by, &ay, &bx))
+    sign_of::<P>(&minor(&ax, &by, &ay, &bx))
 }
 
 /// [`incircle`] in digits, or `None` where the coordinates do not fit in four of them.
@@ -628,8 +624,8 @@ fn incircle_digits<const N: usize, const P: usize, const Q: usize>(
         let mut lift = [0; P];
         add_product(&mut lift, x, x);
         add_product(&mut lift, y, y);
-        let cross: [i128; P] = cross::<N, P>(p, q, r, s);
-        add_product(&mut det, &carried(&lift), &carried(&cross));
+        let minor: [i128; P] = minor::<N, P>(p, q, r, s);
+        add_product(&mut det, &carried(&lift), &carried(&minor));
     };
     row(&ax, &ay, &bx, &cy, &cx, &by);
     row(&bx, &by, &cx, &ay, &ax, &cy);
@@ -663,8 +659,8 @@ fn orient3d_digits<const N: usize, const P: usize, const Q: usize>(
     let mut det = [0; Q];
     // Adds `z * (p * q - r * s)`.
     let mut row = |z: &[i64; N], p, q, r, s| {
-        let cross: [i128; P] = cross::<N, P>(p, q, r, s);
-        add_product(&mut det, z, &carried(&cross));
+        let minor: [i128; P] = minor::<N, P>(p, q, r, s);
+        add_product(&mut det, z, &carried(&minor));
     };
     row(&az, &bx, &cy, &cx, &by);
     row(&bz, &cx, &ay, &ax, &cy);
