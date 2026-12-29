@@ -1,4 +1,7 @@
 // Written for solidcorex. Apache-2.0.
+//! A closed bore or a boss that loses its radius under a face offset ([`closed_wall`])
+//! loses its complete wall and the loops at its ends. The other drops below are rounds.
+//!
 //! The faces an inward shell or solid offset drops: the pin's executive collapsed-face drop
 //! (WR-346, WR-464, WR-567: `offset_collapses` of a cylinder, sphere, torus, round or surface of revolution,
 //! the face put in `collapsed_faces` and its neighbours mated across it), decided up front
@@ -48,33 +51,46 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use scx_bodyq::{BodyqError, ConvexAlong, Tangency, convex_along, tangent_all_along};
-use scx_brep::op::{Cx, Done, Report};
-use scx_brep::{Brep, EdgeId, EdgeShape, Face, FaceId, RegionId, UseGeom};
+use scx_bodyq::{
+    BodyqError, ConvexAlong, Tangency, convex_along, tangent_all_along, tangent_as_stored,
+};
+use scx_brep::op::{Closure, Cx, Done, Mm, Report, UsedUp};
+use scx_brep::{Brep, EdgeId, EdgeShape, EntityChanges, Face, FaceId, FaceSide, RegionId, UseGeom};
 use scx_local::TANGENT_ANGLE;
-use scx_local::blend::{Recognised, identify, stored_supports};
+use scx_local::blend::{Recognised, stored_supports};
 use scx_num::budget::{Budget, Stop};
 use scx_num::cert::Owed;
+use scx_num::error::ErrorKind;
 use scx_num::extent1d::Extent1d;
 use scx_num::interval::Ivl;
 use scx_num::units::Length;
 use scx_num::vector3d::Vec3;
 use scx_nurbs_surface::{About, NurbsSurface, ParamAxis};
 use scx_surface::blend::Section;
-use scx_surface::{Definition, Surface, collapses_everywhere};
+use scx_surface::{
+    Definition, OffsetError as SurfaceOffsetError, RevolvedError, Surface, collapses_everywhere,
+};
 
 use crate::blends::{PIN_TANGENCY_DEG, normal_at_middle, rules};
 use crate::capped::RunOn;
-use crate::error::{OffsetError, OffsetSurfaceError, OffsetUnsupported, Part, ShellWhy};
+use crate::error::{
+    OffsetError, OffsetFacesError, OffsetSurfaceError, OffsetUnsupported, Part, ShellWhy,
+};
 use crate::faces::offsets_by;
-use crate::join::{Join, Offset, offset_body_by};
+use crate::join::{Join, Offset, counted, offset_body_by, settled};
 use crate::landing::Choose;
 use crate::round_left::Left;
 use crate::shell::{Outer, Shelled, by_boolean, decided, wall};
 use crate::surface::offset_over;
 
 /// The faces of `asks` whose offsets collapse whole, each edge of each proved tangent (module
-/// docs): empty where none does or an edge is not proved.
+/// docs): empty where none does or an edge is not proved. With them, whether nothing would be
+/// left of any round the offset may take off: only then are rails asked to be tangent as far as
+/// their coordinates say (row PF10281).
+///
+/// One rule for the whole set, chosen before a rail is read: where something may be left of one
+/// round, dropped here within a tolerance or by [`crate::sharpen`], every rail is asked
+/// [`TANGENT_ANGLE`] itself.
 ///
 /// # Errors
 ///
@@ -84,15 +100,23 @@ pub(crate) fn collapsing(
     body: &Brep,
     asks: &[(FaceId, Length)],
     cx: &mut Cx<'_>,
-) -> Result<BTreeSet<FaceId>, OffsetError> {
-    let tol = body.resolution().xsect().mm();
+) -> Result<(BTreeSet<FaceId>, bool), OffsetError> {
+    let (tol, zone) = (
+        body.resolution().xsect().mm(),
+        body.resolution().zone().mm(),
+    );
     let mut budget = cx.budget();
     let stop = cx.stop;
     let made = offsets_by(body, asks, stop, |face, along| {
-        whole(face.surface(), along, tol, &mut budget, stop)
+        rest(face.surface(), along, (tol, zone), &mut budget, stop)
     })
     .map_err(|e| match e {
-        crate::error::OffsetFacesError::Stopped => OffsetError::Stopped,
+        OffsetFacesError::Stopped => OffsetError::Stopped,
+        // the reading of a net or a revolution ran out of work ([`everywhere`]): the call's, not
+        // that face's
+        OffsetFacesError::Face { cause, .. } if cause.kind() == ErrorKind::Exhausted => {
+            OffsetError::Exhausted
+        }
         e => OffsetError::Faces(e),
     })?;
     // A face with no neighbour (a whole ball) bridges nothing: it is no round to drop.
@@ -100,9 +124,20 @@ pub(crate) fn collapsing(
         body.face(f)
             .is_some_and(|face| face.uses().any(|u| u.edge().fins().any(|n| n.face != f)))
     };
+    let nothing_left = made
+        .iter()
+        .all(|(.., rest)| matches!(rest, Rest::Kept | Rest::Nothing));
+    let tangent_by = if nothing_left {
+        tangent_as_stored
+    } else {
+        tangent_all_along
+    };
+    let none = || Ok((BTreeSet::new(), nothing_left));
     let dropped: BTreeSet<FaceId> = made
         .into_iter()
-        .filter_map(|(f, _, _, whole)| (whole && bridges(f)).then_some(f))
+        .filter_map(|(f, _, _, rest)| {
+            (matches!(rest, Rest::Within | Rest::Nothing) && bridges(f)).then_some(f)
+        })
         .collect();
     // perf: each face's stored-blend read once per call (it re-reads the blend's supports and
     // places them), not once per edge and neighbour.
@@ -138,7 +173,7 @@ pub(crate) fn collapsing(
         let mut convex_end = false;
         // A round by its stored definition, or a face across that is one, is tangent along its
         // rails by that definition (module docs, row PF3022): decided up front, no proof runs.
-        // `f` itself is a circular round (`whole`); a face across is read only when its section
+        // `f` itself is a circular round (`rest`); a face across is read only when its section
         // is tangent to its supports (`tangent_supports`: a chamfer's foot is a crease).
         let own = tangent_supports(body, f);
         // By its definition such a round's rails are its edges to its supports (row PF9145). They
@@ -147,7 +182,7 @@ pub(crate) fn collapsing(
         rails.extend(own.iter().flatten().copied());
         for (e, fins) in edges {
             if fins != 2 {
-                return Ok(BTreeSet::new());
+                return none();
             }
             // the round whose definition names the other as a support
             let by_definition = body.edge(e).and_then(|x| {
@@ -165,7 +200,7 @@ pub(crate) fn collapsing(
                 .edge(e)
                 .is_some_and(|x| rules(face.surface(), x.shape()))
                 || rules_net(face, e, tol);
-            match tangent_all_along(body, e, TANGENT_ANGLE, &mut budget, stop) {
+            match tangent_by(body, e, TANGENT_ANGLE, &mut budget, stop) {
                 Ok(Tangency::Tangent { .. }) => {
                     let to = body
                         .edge(e)
@@ -181,7 +216,7 @@ pub(crate) fn collapsing(
                 Err(BodyqError::Cancelled) => return Err(OffsetError::Stopped),
                 Err(BodyqError::Exhausted { .. }) => return Err(OffsetError::Exhausted),
                 Ok(Tangency::NotTangent { .. }) => {}
-                Ok(_) | Err(_) => return Ok(BTreeSet::new()),
+                Ok(_) | Err(_) => return none(),
             }
             // An end where the round runs into a face it meets concave all along (a lobe's
             // top round ending on the wall the lobe stands against): the rolling balls there
@@ -195,17 +230,17 @@ pub(crate) fn collapsing(
                 Ok(ConvexAlong::Convex) if !ruling => convex_end = true,
                 Err(BodyqError::Cancelled) => return Err(OffsetError::Stopped),
                 Err(BodyqError::Exhausted { .. }) => return Err(OffsetError::Exhausted),
-                Ok(_) | Err(_) => return Ok(BTreeSet::new()),
+                Ok(_) | Err(_) => return none(),
             }
         }
         if convex_end && !in_a_corner(face, face.uses(), &rails, &mut budget, stop)? {
-            return Ok(BTreeSet::new());
+            return none();
         }
     }
     if measured && !dropped.is_empty() {
         cx.scratch.rest_on(Owed::TraceAtSeam);
     }
-    Ok(dropped)
+    Ok((dropped, nothing_left))
 }
 
 /// Whether the stored blend `f`'s net was fitted by samples and claims no bound
@@ -297,7 +332,7 @@ fn in_a_corner<'a>(
 }
 
 /// [`rules`] for a round held as a net: whether the edge `e` runs along it as a torus's
-/// parallel does (row PF7834). A net [`whole`] takes is a revolution turned along `u`
+/// parallel does (row PF7834). A net [`rest`] drops is a revolution turned along `u`
 /// ([`collapses_everywhere`]), so its parallels are its rows, and the edge is one where its
 /// pcurve holds one ([`holds_row`]).
 fn rules_net(face: Face<'_>, e: EdgeId, tol: f64) -> bool {
@@ -353,54 +388,299 @@ fn holds_row(n: &NurbsSurface<3>, [u, v]: [Ivl; 2], tol: f64) -> bool {
         .is_some_and(|s| (Vec3::new(s[0], s[1], s[2]).norm() * height).hi <= tol)
 }
 
-/// Whether `surface` offset by `along` (along its natural normal) collapses whole.
-fn whole(
+/// What an offset leaves of a face.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rest {
+    /// It stays.
+    Kept,
+    /// It stays here, a round of less than the smallest radius: a shell may take it off
+    /// ([`crate::sharpen`]).
+    Hair,
+    /// It is dropped, and less than a tolerance of it may be left: any net or revolution dropped,
+    /// as it is read within one.
+    Within,
+    /// It is dropped, used up.
+    Nothing,
+}
+
+/// What `surface` offset by `along` (along its natural normal) leaves of it: whether it collapses
+/// whole, and whether at or past its own radius or only within a tolerance of it.
+fn rest(
     surface: &Surface,
     along: Length,
-    tol: f64,
+    (tol, zone): (f64, f64),
     budget: &mut Budget,
     stop: &Stop,
-) -> Result<bool, OffsetSurfaceError> {
+) -> Result<Rest, OffsetSurfaceError> {
     match surface {
         Surface::Cylinder(_) | Surface::Sphere(_) | Surface::Torus(_) => {
             // O(1): the box is never read for these kinds.
             match offset_over(surface, along, || None, tol, budget, stop) {
+                // zero or less is left of the radius: no tolerance is read
                 Err(OffsetSurfaceError::Collapses {
                     part: Part::Radius | Part::Tube,
                     ..
-                }) => Ok(true),
-                Err(OffsetSurfaceError::Stopped) => Err(OffsetSurfaceError::Stopped),
-                Ok(_) | Err(_) => Ok(false),
+                }) => return Ok(Rest::Nothing),
+                Err(OffsetSurfaceError::Stopped) => return Err(OffsetSurfaceError::Stopped),
+                Ok(_) | Err(_) => {}
             }
+            let (radius, sign) = match surface {
+                Surface::Cylinder(c) => (c.radius().mm(), c.sense().sign()),
+                Surface::Torus(t) => (t.minor().mm(), t.sense().sign()),
+                _ => return Ok(Rest::Kept),
+            };
+            Ok(if crate::sharpen::hair(radius, -sign * along.mm(), zone) {
+                Rest::Hair
+            } else {
+                Rest::Kept
+            })
         }
         Surface::Procedural(p) => match p.definition() {
             Definition::Blend(b) => {
                 let blend = b.base().blend();
                 // one not decided is kept, and refused by name where it is made again
-                Ok(matches!(blend.section(), Section::Circle)
+                let gone = matches!(blend.section(), Section::Circle)
                     && Left::of_round(surface, b, along.mm())
-                        .is_some_and(|left| left.radius(0.0) == Some(0.0)))
+                        .is_some_and(|left| left.radius(0.0) == Some(0.0));
+                Ok(if gone { Rest::Nothing } else { Rest::Kept })
             }
             Definition::Revolution(_) => everywhere(surface, along, tol, budget, stop),
-            _ => Ok(false),
+            _ => Ok(Rest::Kept),
         },
         Surface::Nurbs(_) => everywhere(surface, along, tol, budget, stop),
-        _ => Ok(false),
+        _ => Ok(Rest::Kept),
     }
 }
 
+/// [`rest`] of a surface of revolution: one reading, which reaches `tol` past its distance and so
+/// tells no radius used up from one a tolerance short of it. A geometry the reading does not decide
+/// stays; work run out is no answer.
+///
+/// # Errors
+///
+/// [`OffsetSurfaceError::Stopped`], and [`OffsetSurfaceError::Surface`] with
+/// [`RevolvedError::Exhausted`] where the budget ran out.
 fn everywhere(
     surface: &Surface,
     along: Length,
     tol: f64,
     budget: &mut Budget,
     stop: &Stop,
-) -> Result<bool, OffsetSurfaceError> {
+) -> Result<Rest, OffsetSurfaceError> {
     match collapses_everywhere(surface, along.mm(), tol, budget, stop) {
-        Ok(found) => Ok(found.is_some()),
-        Err(scx_surface::RevolvedError::Stopped) => Err(OffsetSurfaceError::Stopped),
-        Err(_) => Ok(false),
+        Ok(Some(_)) => Ok(Rest::Within),
+        Err(RevolvedError::Stopped) => Err(OffsetSurfaceError::Stopped),
+        Err(e @ RevolvedError::Exhausted) => {
+            Err(OffsetSurfaceError::Surface(SurfaceOffsetError::Revolved(e)))
+        }
+        Ok(None) | Err(_) => Ok(Rest::Kept),
     }
+}
+
+/// A complete cylindrical hole closes when its wall moves out into
+/// the void by at least the radius, or leaves a radius under the resolution. The same radial
+/// limit removes a boss moved in by its wall alone (#650). The plate keeps its outer
+/// loops. A blind floor or a boss top belongs to the wall and goes too.
+///
+/// Past the axis too, and for the wall asked alone (Brett, D128, row `PF9847`): a round wall goes
+/// as the flat walls of a square hole or boss do, with a warning that names it. The pin refuses it.
+///
+/// `budget` is the whole offset's: the look at the shape, the deletion, the planes' own offset and
+/// its check run on it one after the other, and a wall declined leaves it to the route taken instead.
+pub(crate) fn closed_wall(
+    body: &Brep,
+    asks: &[(FaceId, Length)],
+    budget: &mut Budget,
+    cx: &mut Cx<'_>,
+) -> Result<Option<Done<Offset>>, OffsetError> {
+    let single = asks.len() == 1;
+    if (!single && asks.len() != body.faces().len()) || body.resolution() != cx.doc.resolution() {
+        return Ok(None);
+    }
+    // Every walk here ends where the caller stops it, on what it passes over too, and the check
+    // after it says so.
+    let stop = cx.stop;
+    let stopped = |_| OffsetError::Stopped;
+    let zone = body.resolution().zone().mm();
+    let found = asks.iter().find(|&&(id, by)| {
+        if stop.is_set() {
+            return true;
+        }
+        let Some(face) = body.face(id) else {
+            return false;
+        };
+        let Surface::Cylinder(c) = face.surface() else {
+            return false;
+        };
+        let radial = crate::margin::outward_sign(face) * c.sense().sign() * by.mm();
+        by.mm().is_finite() && c.radius().mm() + radial < zone
+    });
+    stop.check().map_err(stopped)?;
+    let Some(&(id, by)) = found else {
+        return Ok(None);
+    };
+    if !single {
+        // as many as the faces, so every one of them where none is named twice
+        let mut named = BTreeSet::new();
+        let one = by.mm() > 0.
+            && (asks.iter()).all(|&(f, d)| {
+                !stop.is_set() && d == by && body.face(f).is_some() && named.insert(f)
+            });
+        stop.check().map_err(stopped)?;
+        if !one {
+            return Ok(None);
+        }
+    }
+    let wall = isolated_wall(body, id, by, single, stop);
+    stop.check().map_err(stopped)?;
+    let Some((faces, event)) = wall else {
+        return Ok(None);
+    };
+    // No pocket, internal shell, wire or other feature can enter the
+    // volume that closes. Leave interrupted walls to the normal offset.
+    let before = budget.used();
+    let checked = crate::features::convex_without(body, &faces, budget, stop);
+    cx.scratch.note_charged(budget.used() - before);
+    if !checked? {
+        return Ok(None);
+    }
+    let faces: Vec<FaceId> = faces.into_iter().collect();
+    let source = counted(
+        budget,
+        cx,
+        |cx| scx_local::delete_picks_alone(body, &faces, cx).map_err(OffsetError::Local),
+        |d| Some(&d.report),
+    )??;
+    let done = if single {
+        source.kind()
+    } else {
+        let mut asks = Vec::new();
+        for f in source.body.faces() {
+            stop.check().map_err(stopped)?;
+            asks.push((f.id(), by));
+        }
+        // planes alone are left, so no apex to round
+        let other = counted(
+            budget,
+            cx,
+            |cx| offset_body_by(&source.body, &asks, Join::Extend, cx),
+            |d| Some(&d.report),
+        )??;
+        let (deleted, other) = after(source, other);
+        let changes = deleted.then(other.changes, &other.body, |o| o);
+        Done::new(other.body, changes, other.report)
+    };
+    let mut done = settled(done, budget)?;
+    done.report.closed.insert(0, event);
+    Ok(Some(done))
+}
+
+/// One full wall between two planes square to the axis. Count only
+/// inner loops as mouths. A cap must be a disc bounded by its rim alone.
+/// `None` too where `stop` is set on the way, which the caller reads.
+fn isolated_wall(
+    body: &Brep,
+    id: FaceId,
+    by: Length,
+    single: bool,
+    stop: &Stop,
+) -> Option<(BTreeSet<FaceId>, Closure)> {
+    let wall = body.face(id)?;
+    let Surface::Cylinder(cylinder) = wall.surface() else {
+        return None;
+    };
+    if wall.loops().len() != 1
+        || !body.faces().all(|f| {
+            let solid = |side| f.shell(side).region().is_solid();
+            !stop.is_set()
+                && solid(FaceSide::Front) != solid(FaceSide::Back)
+                && (f.id() == id || matches!(f.surface(), Surface::Plane(_)))
+        })
+    {
+        return None;
+    }
+    let mut gone = BTreeSet::from([id]);
+    let mut ends = BTreeSet::new();
+    let mut mouths = 0;
+    // At closure the wall is the axis segment between the two rim
+    // centres. The end planes moved one radius (or all the way, where what is left of it is under
+    // the resolution), or stayed put when only the wall was picked.
+    let after = cylinder.radius().mm().min(by.mm().abs());
+    let mut middle = Vec3::ZERO;
+    let used = |face: FaceId, at: Vec3, asked: Option<Mm>| UsedUp {
+        face,
+        at: [at.x, at.y, at.z].map(Mm::new),
+        met: Vec::new(),
+        asked,
+    };
+    let mut caps = Vec::new();
+    for u in wall.uses() {
+        stop.check().ok()?;
+        let edge = u.edge();
+        let [a, b] = body.edge_face_pair(edge.id())?;
+        if a == b {
+            continue;
+        }
+        let other = if a == id { b } else { a };
+        let flat = body.face(other)?;
+        let Surface::Plane(p) = flat.surface() else {
+            return None;
+        };
+        let EdgeShape::Curve {
+            curve: scx_curve::Curve::Circle(circle),
+            interval,
+        } = edge.shape()
+        else {
+            return None;
+        };
+        let sweep = (interval.max() - interval.min()) / circle.domain().period()?;
+        let gap = (sweep - 1.).abs() * core::f64::consts::TAU * circle.radius().mm();
+        if edge.start().id() != edge.end().id()
+            || gap > body.resolution().xsect().mm()
+            || p.frame().z().as_vec().cross(*cylinder.frame().z()).length() != 0.
+            || !ends.insert(other)
+        {
+            return None;
+        }
+        let mut centre = circle.frame().origin().to_vec();
+        if !single {
+            centre += flat.outward_flat()?.1 * after;
+        }
+        middle += centre * 0.5;
+        let rim = flat.loops().find(|lp| {
+            let mut uses = lp.uses();
+            stop.is_set()
+                || uses.len() == 1 && uses.next().is_some_and(|x| x.edge().id() == edge.id())
+        })?;
+        match rim.record().is_outer(flat.surface())? {
+            false
+                if flat.loops().len() == 2
+                    && flat
+                        .loops()
+                        .any(|lp| lp.record().is_outer(flat.surface()) == Some(true)) =>
+            {
+                mouths += 1;
+            }
+            // The cap goes with the wall and not for a distance of its own: `asked` is `None` for
+            // it with every face asked too, where it was itself asked to move by `by`.
+            true if flat.loops().len() == 1 => {
+                gone.insert(other);
+                caps.push(used(other, centre, None));
+            }
+            _ => return None,
+        }
+    }
+    if ends.len() != 2 || !(mouths == 1 || (by.mm() > 0. && mouths == 2)) {
+        return None;
+    }
+    // The wall first, which the warning names.
+    let mut faces = vec![used(id, middle, Some(Mm::new(by.mm())))];
+    faces.append(&mut caps);
+    let event = Closure {
+        after: Some(Mm::new(after)),
+        faces,
+    };
+    Some((gone, event))
 }
 
 /// The faces an inward [`Join::Extend`] offset drops ([`dropped`]), and those of them deleted
@@ -447,7 +727,7 @@ pub(crate) fn dropped(
     asks: &[(FaceId, Length)],
     cx: &mut Cx<'_>,
 ) -> Result<Dropped, OffsetError> {
-    let mut faces = collapsing(body, asks, cx)?;
+    let (mut faces, nothing_left) = collapsing(body, asks, cx)?;
     let (strips, with_cylinder) = crate::strip::eliminated(body, asks, cx)?;
     // A sector goes with its cylinder only where that cylinder is dropped too.
     let mut first = if with_cylinder.iter().any(|f| faces.contains(f)) {
@@ -455,7 +735,7 @@ pub(crate) fn dropped(
     } else {
         BTreeSet::new()
     };
-    first.extend(riding(body, &faces, cx)?);
+    first.extend(riding(body, &faces, nothing_left, cx)?);
     faces.extend(strips);
     Ok(Dropped {
         faces,
@@ -475,14 +755,23 @@ pub(crate) fn dropped(
 /// riding on the other, or a third riding on one that rides), none is named and all are deleted
 /// at once, as rounds with no order are: a longer line of chains would need a step for each.
 ///
+/// The chains are read by the rule their rails were ([`collapsing`]'s `nothing_left`).
+///
 /// # Errors
 ///
-/// [`OffsetError::Local`] from the fillet reading.
+/// [`OffsetError::Local`] from the fillet reading; [`OffsetError::Exhausted`] where that ran out of
+/// work.
 fn riding(
     body: &Brep,
     dropped: &BTreeSet<FaceId>,
+    nothing_left: bool,
     cx: &mut Cx<'_>,
 ) -> Result<BTreeSet<FaceId>, OffsetError> {
+    let identified = if nothing_left {
+        crate::blends::identified_as_stored
+    } else {
+        crate::blends::identified
+    };
     let mut first = BTreeSet::new();
     let mut under = BTreeSet::new();
     // A straight round's supports are planes: only one about a circle rides on another.
@@ -499,7 +788,7 @@ fn riding(
         if read.contains(&f) {
             continue;
         }
-        let Recognised::Found(chain) = identify(body, f, cx).map_err(OffsetError::Local)? else {
+        let Recognised::Found(chain) = identified(body, f, cx)? else {
             continue;
         };
         let faces: BTreeSet<FaceId> = chain.faces().iter().copied().collect();
@@ -523,7 +812,7 @@ fn riding(
     }
 }
 
-/// The inward [`Join::Extend`] offset of `body` by `distance`, every face asked but `opened`,
+/// The [`Join::Extend`] offset of `body` by `distance`, every face asked,
 /// with `dropped` deleted first (module docs): the offset of `delete(body, dropped)`, its
 /// cone apexes balled as on the direct route. The changes run from `body` through the
 /// deletion. A refusal of the deletion or of that offset is the offset's; there is no other
@@ -627,7 +916,8 @@ fn after(
 
 /// The inward shell of `body` by `thickness` with `dropped` deleted from the cavity's source
 /// (module docs): the body less the offset of `delete(body, dropped)`, a slot whose moved floor
-/// lands there (as `choose` says) split off it (`crate::landing`); cut from `outer`. A refusal of the deletion or of that offset is
+/// lands there (as `choose` says) split off it (`crate::landing`); cut from `outer`. A thread's reading there comes out of `look`,
+/// for the caller to report. A refusal of the deletion or of that offset is
 /// the shell's.
 ///
 /// # Errors
@@ -642,6 +932,7 @@ pub(crate) fn hollow_dropped(
     dropped: &Dropped,
     thickness: Length,
     choose: Choose,
+    look: &mut Budget,
     cx: &mut Cx<'_>,
 ) -> Result<Done<Shelled>, OffsetError> {
     let others = dropped.run_on.is_some() || dropped.faces.len() > dropped.strips.len();
@@ -675,7 +966,7 @@ pub(crate) fn hollow_dropped(
     }
     // A slot whose floor, moved in, lands on the source's bottom moved in, or passes it, is
     // split off up front (row `PF5723`, `crate::landing`), as in [`crate::shell::hollow`].
-    let landed = crate::landing::cavity(&source.body, &open, thickness, choose, cx)
+    let landed = crate::landing::cavity(&source.body, &open, thickness, choose, look, cx)
         .map_err(|e| wall(e, thickness, body))?;
     let (deleted, mut other) = match landed {
         Some(other) => after(source, other),
@@ -685,7 +976,8 @@ pub(crate) fn hollow_dropped(
         None if crate::features::bores_meet(&source.body, &open, thickness.mm(), cx)?
             || crate::features::breaks_out(&source.body, &open, thickness.mm(), cx)? =>
         {
-            let made = crate::features::cavity(&source.body, &open, thickness, Join::Extend, cx)?;
+            let made =
+                crate::features::cavity(&source.body, &open, thickness, Join::Extend, look, cx)?;
             let other = made.ok_or(OffsetError::Unsupported(
                 OffsetUnsupported::TopologyChanges {
                     faces: Vec::new(),
@@ -694,9 +986,14 @@ pub(crate) fn hollow_dropped(
             ))?;
             after(source, other)
         }
-        None => {
-            offset_source(source, &open, thickness, cx).map_err(|e| wall(e, thickness, body))?
-        }
+        None => match crate::features::cavity_in_bands(&source.body, &open, thickness, look, cx)
+            .map_err(|e| wall(e, thickness, body))?
+        {
+            Some(other) => after(source, other),
+            None => {
+                offset_source(source, &open, thickness, cx).map_err(|e| wall(e, thickness, body))?
+            }
+        },
     };
     // The offset's changes run from the cavity's source; composed after the deletion's they
     // run from `body`, so every origin `by_boolean` reads names an entity of the input (as in
@@ -704,19 +1001,49 @@ pub(crate) fn hollow_dropped(
     other.changes = deleted.then(other.changes, &other.body, |o| o);
     // Whether a dome run on over its flat meets what the cavity keeps of it is the Boolean's to
     // find: the cavity's begins above a low cut.
-    let mut on_each_other = outer.opened.clone();
-    if let Some(on) = &dropped.run_on {
-        let pieces = outer.joined.map(|j| &j.faces);
-        on_each_other.retain(|&f| {
-            !on.domes.contains(&f)
-                && pieces.is_none_or(|p| !p.kept(f).iter().any(|k| on.domes.contains(k)))
-        });
-    }
+    let (on_each_other, read) = match (&dropped.run_on, outer.joined) {
+        (None, _) => (outer.opened.clone(), 0),
+        (Some(on), None) => (outer.opened.difference(&on.domes).copied().collect(), 0),
+        (Some(on), Some(joined)) => cx.own_budget(|budget, cx| {
+            let work = &mut crate::thread_bands::Work {
+                budget,
+                stop: cx.stop,
+            };
+            let off = off_domes(outer.opened, &joined.faces, &on.domes, work)
+                .map_err(crate::thread_bands::halted)?;
+            Ok::<_, OffsetError>((off, budget.used()))
+        })?,
+    };
     let outer = Outer {
         opened: &on_each_other,
         ..outer
     };
-    by_boolean(outer, &other, thickness.mm(), Report::empty(0), cx)
+    by_boolean(outer, &other, thickness.mm(), Report::empty(read), cx)
+        .inspect_err(|_| cx.scratch.note_unreported(read))
+}
+
+/// The faces of `opened` that are none of `domes` and went into none of them by the changes `joined`.
+/// A unit for each record of the changes, each opening and each face one became.
+fn off_domes(
+    opened: &BTreeSet<FaceId>,
+    joined: &EntityChanges<FaceId>,
+    domes: &BTreeSet<FaceId>,
+    work: &mut crate::thread_bands::Work<'_>,
+) -> Result<BTreeSet<FaceId>, scx_surface::one_to_one::Halted> {
+    let kept = joined.kept_index(|n| work.pay(n as u64))?;
+    let mut off = BTreeSet::new();
+    for &face in opened {
+        work.pay(1)?;
+        let mut clear = !domes.contains(&face);
+        for left in kept.of(face) {
+            work.pay(1)?;
+            clear &= !domes.contains(&left);
+        }
+        if clear {
+            off.insert(face);
+        }
+    }
+    Ok(off)
 }
 
 /// The faces of the cavity's source that `opened`, faces of the body, went to through the
@@ -765,6 +1092,7 @@ mod tests {
     use scx_make::{Span, Turn};
     use scx_num::budget::{Budget, Stop};
     use scx_num::cert::Owed;
+    use scx_num::error::ErrorKind;
     use scx_num::fmath::{self, powi};
     use scx_num::frame::{Frame, Sense};
     use scx_num::math::Affine;
@@ -774,10 +1102,10 @@ mod tests {
     use scx_nurbs::Approach;
     use scx_nurbs_surface::ParamAxis;
     use scx_planar::{Region, Segment};
-    use scx_surface::Surface;
     use scx_surface::blend::Section;
+    use scx_surface::{Surface, collapses_everywhere};
 
-    use crate::error::OffsetError;
+    use crate::error::{OffsetError, OffsetSurfaceError};
 
     fn with_cx<T>(f: impl FnOnce(&mut Cx<'_>) -> T) -> T {
         let doc = Document::default();
@@ -800,6 +1128,39 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
         )
         .unwrap()
+    }
+
+    /// The openings that went into a dome are left out, for a unit a record and a face.
+    #[test]
+    fn the_openings_off_the_domes_are_read_once() {
+        let ids =
+            |of: core::ops::Range<u32>| -> BTreeSet<FaceId> { of.map(FaceId::from_raw).collect() };
+        let (opened, domes) = (
+            ids(300..600),
+            BTreeSet::from([310, 700].map(FaceId::from_raw)),
+        );
+        let mut joined = scx_brep::EntityChanges::default();
+        joined.removed = ids(0..300).into_iter().collect();
+        joined.merged = vec![scx_brep::Merge {
+            survivor: FaceId::from_raw(700),
+            absorbed: vec![FaceId::from_raw(320)],
+            taken: vec![],
+        }];
+        let read = |grant: Budget| {
+            let mut budget = grant;
+            let work = &mut crate::thread_bands::Work {
+                budget: &mut budget,
+                stop: &Stop::new(),
+            };
+            let off = super::off_domes(&opened, &joined, &domes, work);
+            (off, budget.used())
+        };
+        let (off, took) = read(Budget::unlimited());
+        let mut right = opened.clone();
+        right.retain(|f| ![310, 320].map(FaceId::from_raw).contains(f));
+        assert_eq!(off.ok(), Some(right));
+        assert_eq!(took, 300 + 2 + 2 * 300);
+        assert!(read(Budget::new(took - 1)).0.is_err());
     }
 
     /// A net 100,000 long, turned about its length: a parallel holds a row, fitted to 1e-7 too;
@@ -875,7 +1236,7 @@ mod tests {
             .unwrap()
             .body;
         let asks: Vec<_> = b.faces().map(|f| (f.id(), mm(-2.0))).collect();
-        let dropped = with_cx(|cx| super::collapsing(&b, &asks, cx)).unwrap();
+        let dropped = with_cx(|cx| super::collapsing(&b, &asks, cx)).unwrap().0;
         assert!(dropped.is_empty(), "{dropped:?}");
     }
 
@@ -975,6 +1336,60 @@ mod tests {
         b.edge(e).unwrap().fins().map(|n| n.face).collect()
     }
 
+    /// Row `PF10409`: a block's uprights rounded 4 and then its top rim 2, both thinner than a wall
+    /// of 6 (the pin's #35793): the rim rides on the uprights and comes off first. On eight units of
+    /// work it is not read, which is `Exhausted` and never "no order".
+    #[test]
+    fn an_order_not_read_on_a_short_budget_is_not_none() {
+        let mm = Length::from_mm;
+        let round = |b: &Brep, r: f64, keep: &dyn Fn(Point3) -> bool| {
+            let edges = b
+                .edges()
+                .filter(|e| e.middle().is_some_and(keep))
+                .map(scx_brep::Edge::id)
+                .collect();
+            let ask = BlendAsk {
+                edges,
+                size: Size::Radius(mm(r)),
+                section: Section::Circle,
+            };
+            with_cx(|cx| blend(b, &[ask], cx)).unwrap().done.body
+        };
+        let size = [mm(60.0), mm(40.0), mm(25.0)];
+        let block = with_cx(|cx| scx_make::block(&at([0.0; 3]), size, cx)).unwrap();
+        let b = round(&block.body, 4.0, &|m| (m.z - 12.5).abs() < 1e-9);
+        let b = round(&b, 2.0, &|m| (m.z - 25.0).abs() < 1e-9);
+        // all but the bottom, which is open
+        let asks: Vec<(FaceId, Length)> = b
+            .faces()
+            .filter(|f| f.bounding_box().is_some_and(|x| x.max().z > 1.0))
+            .map(|f| (f.id(), mm(-6.0)))
+            .collect();
+        let dropped = with_cx(|cx| super::collapsing(&b, &asks, cx)).unwrap().0;
+        let rim: BTreeSet<FaceId> = dropped
+            .iter()
+            .copied()
+            .filter(|&f| {
+                let over = b.face(f).unwrap().bounding_box().unwrap();
+                over.min().z > 22.0
+            })
+            .collect();
+        assert_eq!((dropped.len(), rim.len()), (12, 8));
+        let read = |limit: u64| {
+            let doc = Document::default();
+            let settings = Settings::new().with_budget(limit);
+            let (mut scratch, stop) = (Scratch::new(), Stop::new());
+            let cx = &mut Cx::new(&doc, &settings, &mut scratch, &stop, &NoTrace);
+            super::riding(&b, &dropped, true, cx)
+        };
+        for short in [1, 8] {
+            assert_eq!(read(short), Err(OffsetError::Exhausted), "{short}");
+        }
+        for enough in [16, 1_000_000] {
+            assert_eq!(read(enough), Ok(rim.clone()), "{enough}");
+        }
+    }
+
     /// A chamfer's foot on its support is a crease, not a tangent edge, so the drop does not
     /// read it tangent by the chamfer's stored definition (drop-review-1): the chamfer lists
     /// the round as a support, but only the round's own (circular) definition is read.
@@ -1054,7 +1469,7 @@ mod tests {
                 .collect();
             with_sample(|cx| {
                 let mark = cx.scratch.owed_mark();
-                let set = super::collapsing(b, &asks, cx).unwrap();
+                let set = super::collapsing(b, &asks, cx).unwrap().0;
                 let owed = cx.scratch.take_owed(mark);
                 (set, owed.iter().any(|o| o.owed == Owed::TraceAtSeam))
             })
@@ -1081,7 +1496,8 @@ mod tests {
         let used = |s: &Surface, by: f64| {
             [by, -by].map(|along| {
                 let (mut budget, stop) = (Budget::unlimited(), Stop::new());
-                super::whole(s, Length::from_mm(along), 1e-6, &mut budget, &stop).unwrap()
+                super::rest(s, Length::from_mm(along), (1e-6, 1e-6), &mut budget, &stop).unwrap()
+                    == super::Rest::Nothing
             })
         };
         // The round of a top rim: out of the part is up, and its ball lies in the part, so the
@@ -1129,8 +1545,147 @@ mod tests {
             for along in [0.5, 5.0, -0.5, -5.0] {
                 let (mut budget, stop) = (Budget::unlimited(), Stop::new());
                 let along = Length::from_mm(along);
-                assert!(!super::whole(&s, along, 1e-6, &mut budget, &stop).unwrap());
+                let rest = super::rest(&s, along, (1e-6, 1e-6), &mut budget, &stop).unwrap();
+                assert!(rest == super::Rest::Kept);
             }
+        }
+    }
+
+    /// A cylinder's radius and a torus's tube are told apart alike: used up at the
+    /// radius and past it, and a hair short of it something is left. The net of either is read within
+    /// a tolerance, so it is dropped a hair early, and is never said to be used up (row PF10281).
+    #[test]
+    fn a_round_a_hair_short_of_its_radius_is_not_used_up() {
+        use super::Rest;
+        use scx_surface::{Cylinder, Torus};
+        let (r, zone) = (0.02, 5e-6);
+        let by = |s: &Surface, wall: f64, tol: f64| {
+            let (mut budget, stop) = (Budget::unlimited(), Stop::new());
+            let along = Length::from_mm(-wall);
+            super::rest(s, along, (tol, zone), &mut budget, &stop).unwrap()
+        };
+        let (big, small) = (Length::from_mm(0.08), Length::from_mm(r));
+        let tube = Torus::new(Frame::WORLD, big, small, Sense::Forward).unwrap();
+        let rod = Cylinder::new(Frame::WORLD, small, Sense::Forward).unwrap();
+        for s in [Surface::Cylinder(rod), Surface::Torus(tube)] {
+            for (wall, want) in [
+                (0.019, Rest::Kept),
+                (0.01999, Rest::Hair),
+                (r.next_down(), Rest::Hair),
+                (r, Rest::Nothing),
+                (0.021, Rest::Nothing),
+                (-0.021, Rest::Kept),
+            ] {
+                assert!(by(&s, wall, 1e-6) == want, "{wall} {s:?}");
+            }
+        }
+        // a part of the tube as a net, in a tolerance wider than its curvature is read to
+        let turn = scx_num::extent2d::Extent2d::from_bounds(0.0, 0.0, 0.5, 0.25).unwrap();
+        let net = Surface::Nurbs(std::sync::Arc::new(tube.to_nurbs(&turn).unwrap()));
+        for (wall, want) in [
+            (0.017, Rest::Kept),
+            (0.0195, Rest::Within),
+            (r, Rest::Within),
+            (0.025, Rest::Within),
+        ] {
+            assert!(by(&net, wall, 2e-3) == want, "{wall}");
+        }
+        // one reading, and it answers on what it costs and on no less
+        let read = |grant: Budget, stop: &Stop| {
+            let mut budget = grant;
+            let along = Length::from_mm(-0.025);
+            let rest = super::rest(&net, along, (2e-3, zone), &mut budget, stop);
+            (rest, budget.used())
+        };
+        let stop = Stop::new();
+        let mut first = Budget::unlimited();
+        let found = collapses_everywhere(&net, -0.025, 2e-3, &mut first, &stop).unwrap();
+        assert!(found.is_some());
+        let cost = first.used();
+        assert!(cost > 1, "{cost}");
+        for grant in [Budget::unlimited(), Budget::new(cost)] {
+            let (rest, used) = read(grant, &stop);
+            assert!(rest.unwrap() == Rest::Within);
+            assert_eq!(used, cost);
+        }
+        let short = read(Budget::new(cost - 1), &stop).0.err().unwrap();
+        assert_eq!(short.kind(), ErrorKind::Exhausted, "{short:?}");
+        stop.set();
+        let stopped = read(Budget::unlimited(), &stop).0.err();
+        assert_eq!(stopped, Some(OffsetSurfaceError::Stopped));
+    }
+
+    /// The work of a net's reading is the call's: one unit short of it the drop is not decided and
+    /// says so, and no rail rule is chosen on it (row PF10281).
+    #[test]
+    fn a_net_not_read_for_want_of_work_is_exhaustion_and_no_answer() {
+        let ring = with_cx(|cx| {
+            let [major, minor] = [3.0, 1.0].map(Length::from_mm);
+            scx_make::torus(&Frame::WORLD, major, minor, cx)
+        });
+        let b = scx_bodyq::nurbs_twin(&ring.unwrap().body, &[])
+            .unwrap()
+            .body;
+        let asks: Vec<_> = b.faces().map(|f| (f.id(), Length::from_mm(-1.5))).collect();
+        let doc = Document::default();
+        let read = |settings: Settings, stop: &Stop| {
+            let mut scratch = Scratch::new();
+            let cx = &mut Cx::new(&doc, &settings, &mut scratch, stop, &NoTrace);
+            super::collapsing(&b, &asks, cx)
+        };
+        let stop = Stop::new();
+        // nothing but the one net's reading takes work here: with no neighbour it has no rail
+        assert_eq!(b.faces().count(), 1);
+        let ring = b.faces().next().unwrap();
+        let (tol, mut cost) = (b.resolution().xsect().mm(), None);
+        for along in [1.5, -1.5] {
+            let mut budget = Budget::unlimited();
+            let gone = collapses_everywhere(ring.surface(), along, tol, &mut budget, &stop);
+            if gone.unwrap().is_some() {
+                cost = Some(budget.used());
+            }
+        }
+        let cost = cost.unwrap();
+        let (gone, used_up) = read(Settings::new().with_budget(cost), &stop).unwrap();
+        assert!(gone.is_empty() && !used_up);
+        let short = read(Settings::new().with_budget(cost - 1), &stop);
+        assert!(matches!(short, Err(OffsetError::Exhausted)), "{short:?}");
+        stop.set();
+        let stopped = read(Settings::new(), &stop);
+        assert!(matches!(stopped, Err(OffsetError::Stopped)), "{stopped:?}");
+    }
+
+    /// A round used up beside one of which 1e-5 is left: one rule for both, told before any rail is
+    /// read. Where both are used up, or enough is left of the second, the rails are asked as far as
+    /// their coordinates say (row PF10281).
+    #[test]
+    fn a_hair_left_of_one_round_keeps_the_plain_rule_for_all() {
+        let sides = [0.6, 0.4, 0.25].map(Length::from_mm);
+        let mut b = with_cx(|cx| scx_make::block(&Frame::WORLD, sides, cx))
+            .unwrap()
+            .body;
+        for (y, r) in [(0.0, 0.02), (0.4, 0.02091)] {
+            let on = |p: Point3| p.z > 0.24 && (p.y - y).abs() < 1e-6;
+            let edge = b
+                .edges()
+                .find(|e| on(e.start().point()) && on(e.end().point()));
+            let ask = BlendAsk {
+                edges: vec![edge.unwrap().id()],
+                size: Size::Radius(Length::from_mm(r)),
+                section: Section::Circle,
+            };
+            b = with_cx(|cx| blend(&b, &[ask], cx)).unwrap().done.body;
+        }
+        for (wall, gone, used_up) in [
+            (0.0205, 1, true),
+            (0.0209, 1, false),
+            (0.02091, 2, true),
+            (0.022, 2, true),
+        ] {
+            let by = Length::from_mm(-wall);
+            let asks: Vec<_> = b.faces().map(|f| (f.id(), by)).collect();
+            let (faces, told) = with_cx(|cx| super::collapsing(&b, &asks, cx)).unwrap();
+            assert_eq!((faces.len(), told), (gone, used_up), "{wall}");
         }
     }
 
@@ -1146,7 +1701,15 @@ mod tests {
         let placed = b.face(round).unwrap().surface().transformed(&by).unwrap().0;
         let used = |along: f64| {
             let (mut budget, stop) = (Budget::unlimited(), Stop::new());
-            super::whole(&placed, Length::from_mm(along), 1e-6, &mut budget, &stop).unwrap()
+            super::rest(
+                &placed,
+                Length::from_mm(along),
+                (1e-6, 1e-6),
+                &mut budget,
+                &stop,
+            )
+            .unwrap()
+                == super::Rest::Nothing
         };
         assert!(![mean, -mean].map(used).contains(&true));
         assert!([1.4, -1.4].map(used).contains(&true));

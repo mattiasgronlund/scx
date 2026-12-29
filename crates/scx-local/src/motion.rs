@@ -75,7 +75,10 @@
 
 mod cap;
 mod ends;
+mod unread;
 pub use cap::clip_end;
+pub(crate) use cap::closing_end;
+pub use unread::replace_faces_unread;
 
 use std::collections::BTreeSet;
 
@@ -84,6 +87,7 @@ use scx_boolean::{BooleanError, with_analytics};
 use scx_brep::op::{Cx, Done, Report};
 use scx_brep::{Brep, EdgeId, FaceId};
 use scx_check::{CheckError, Finding, Undecided};
+use scx_num::error::ErrorKind;
 use scx_num::extent1d::Extent1d;
 use scx_num::extent2d::Extent2d;
 use scx_num::math::Affine;
@@ -98,13 +102,14 @@ use crate::left_standing::{Goes, say_left_standing};
 use crate::passes::{PassError, Squeezed};
 use crate::read_nets::{Pick, Read};
 use crate::replace::{Carry, GapCause, ReplaceRefusal, absent, replace_carrying};
+use crate::runs_on::say_runs_on;
 use crate::swept::{Apart, Swept};
 
 /// The most the normals of two faces across an edge may differ, radians, for the edge to be
 /// taken as a tangent joint of a blend.
 pub const TANGENT_ANGLE: f64 = 1.0e-8;
 
-/// The result kind of [`move_faces`]: its report has nothing besides its work.
+/// The result kind of [`move_faces`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moved {}
 
@@ -258,6 +263,14 @@ pub enum MoveRefusal {
         /// The faces moved.
         faces: Vec<FaceId>,
     },
+    /// Two walls beside a moved face meet before they reach it, past the face they end on, and
+    /// what stands there is not made to end on that face ([`crate::without_web_tips`]).
+    WebOver {
+        /// The walls, and the face they stop at.
+        walls: Vec<FaceId>,
+        /// The face they end on.
+        face: FaceId,
+    },
 }
 
 /// What a move does not do yet.
@@ -308,8 +321,13 @@ pub enum MoveUnsupported {
 /// `body` with each of `faces` moved by `by` and the body closed around them (module docs). A
 /// motion that leaves every surface as it was returns the body as it was.
 ///
+/// One end of a right prism turned until it reaches the other end, or past it, is made as the
+/// prism clipped by the turned plane (#741): the walls it runs out on go, each run of them with a
+/// [`WarningKind::FaceUsedUp`](scx_brep::op::WarningKind::FaceUsedUp) warning.
+///
 /// The work in the report is [`replace_faces`](crate::replace_faces)' and the reading of the
-/// faces left standing ([`say_left_standing`]).
+/// faces left standing ([`say_left_standing`]) and of a second stop passed (row PF11267). The reading for `EndRunsOn` has a grant of its own, 20,000 units, which is
+/// outside the work reported; where it ends early `EndRunsOnUnread` says so.
 ///
 /// # Errors
 ///
@@ -325,10 +343,13 @@ pub fn move_faces(
 ) -> Result<Done<Moved>, LocalError> {
     let done = moved(body, faces, by, Sweep::Asked, cx)?
         .ok_or_else(|| LocalError::from(LocalDefect::Boundary))?
-        .say_used_up(body, faces);
+        .say_used_up(body, faces, || {
+            cx.stop.check().map_err(|_| LocalError::Stopped)
+        })?;
     let goes = |&f: &FaceId| Some((f, Goes::of(body.face(f)?, by)));
     let asks: Vec<_> = faces.iter().filter_map(goes).collect();
-    Ok(say_left_standing(done, body, &asks, cx))
+    let done = say_left_standing(done, body, &asks, cx);
+    say_runs_on(done, body, &asks, cx)
 }
 
 /// [`move_faces`] for a caller that reads the result's crossings itself (`scx-offset`'s direct
@@ -633,7 +654,7 @@ fn swept(
         };
         onto.push((*f, Surface::Plane(*p).transformed(&by)?.0));
     }
-    let done = crate::swept::read_through(&read, &onto, Apart::Left, cx)?;
+    let done = crate::swept::read_through(&read, &onto, Apart::LeftOfNets, cx)?;
     if matches!(done, Swept::Made(_)) && !cx.promotes() {
         return Err(MoveRefusal::PassesAsNet {
             faces: with.iter().map(|w| w.0).collect(),
@@ -653,7 +674,6 @@ fn moved_as_given(
     sweep: Sweep,
     cx: &mut Cx<'_>,
 ) -> Result<Option<Done<Moved>>, LocalError> {
-    let moved: BTreeSet<FaceId> = faces.iter().copied().collect();
     let mut budget = cx.budget();
     let mut with: Vec<(FaceId, Surface)> = Vec::with_capacity(faces.len());
     for &f in faces {
@@ -724,6 +744,43 @@ fn moved_as_given(
     if !torn.is_empty() {
         return Err(MoveRefusal::TouchesBlend { faces: torn }.into());
     }
+    let rest = (faces, with, changed);
+    // A turn has no common distance for the passes to read, but an end of a prism that reaches
+    // the other end is told from the plane asked for alone.
+    let before = budget.used();
+    if sweep == Sweep::Asked
+        && matches!(by, Motion::Rotate { .. } | Motion::TurnThenShift { .. })
+        && let Some(done) = closing_end(body, &rest.1, cx, &mut budget)?
+    {
+        return Ok(Some(done));
+    }
+    let read = budget.used() - before;
+    if read == 0 {
+        return met_around(body, rest, (by, map), sweep, cx);
+    }
+    // What the reading cost comes off the next method's budget and goes into its report.
+    let mut made = cx.metered(&mut budget, |cx| {
+        met_around(body, rest, (by, map), sweep, cx)
+    });
+    if let Ok(Some(done)) = &mut made {
+        done.report.work = done.report.work.saturating_add(read);
+    } else {
+        cx.scratch.note_unreported(read);
+    }
+    made
+}
+
+/// [`moved_as_given`] of the faces `changed` among `faces`, whose new surfaces are `with`: the
+/// space they sweep, or the replacement.
+fn met_around(
+    body: &Brep,
+    (faces, with, changed): (&[FaceId], Vec<(FaceId, Surface)>, BTreeSet<FaceId>),
+    (by, map): (Motion, Option<Affine>),
+    sweep: Sweep,
+    cx: &mut Cx<'_>,
+) -> Result<Option<Done<Moved>>, LocalError> {
+    let moved: BTreeSet<FaceId> = faces.iter().copied().collect();
+    let rigid = map.is_some();
     // Flat faces that pass other faces on the way (a pocket's floor through the underside, or
     // past a bore) take the space they sweep instead (#36456, [`crate::swept`]).
     let since = cx.scratch.unreported();
@@ -827,6 +884,7 @@ fn settled(
     cx: &mut Cx<'_>,
 ) -> Result<Done<Moved>, LocalError> {
     let done = crate::cut_open::without_cut_open(body, faces, done, cx)?;
+    let done = crate::web_tip::without_web_tips(body, done, cx)?;
     if sweep == Sweep::Alone {
         return Ok(done);
     }
@@ -983,7 +1041,6 @@ fn continued(s: &Surface, face: FaceId) -> Result<(Surface, Extent2d), LocalErro
 }
 
 fn nurbs_offset_cause(e: OffsetError, face: FaceId) -> LocalError {
-    use scx_num::error::ErrorKind;
     match e {
         OffsetError::NotFinite { .. } => MoveRefusal::NotFinite.into(),
         OffsetError::Overflow => MoveRefusal::OffsetOverflow { face }.into(),
@@ -1179,6 +1236,11 @@ impl scx_brep::Located for MoveRefusal {
             | Self::PassesEnd { faces }
             | Self::PassesAsNet { faces } => faces.loci(),
             Self::PassesThrough { faces } => faces.to_vec().loci(),
+            Self::WebOver { walls, face } => {
+                let mut loci = walls.loci();
+                loci.extend(face.loci());
+                loci
+            }
             Self::LooseTangentEdge { edge, .. } => edge.loci(),
             Self::NotFinite => Vec::new(),
         }

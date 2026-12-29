@@ -1425,7 +1425,7 @@ pub(crate) fn candidates_beside<'a>(
     own: &LinkEdge<'_>,
     face: FaceId,
 ) -> Result<Vec<Candidate<'a>>, TraceError> {
-    listed(body, |e| own.covers(e), face)
+    listed(body, |e| own.covers(e), face, || Ok(()))
 }
 
 /// [`candidates_beside`], every boundary edge where `own` is `None`: the list a face's links share,
@@ -1435,19 +1435,43 @@ pub(crate) fn candidates_of(
     own: Option<EdgeId>,
     face: FaceId,
 ) -> Result<Vec<Candidate<'_>>, TraceError> {
-    listed(body, |e| Some(e) == own, face)
+    listed(body, |e| Some(e) == own, face, || Ok(()))
 }
 
-/// The boundary edges of `face` but those `own` names.
+/// [`candidates_of`] for a unit of `budget` a use of the face's, `stop` polled at each.
+///
+/// # Errors
+///
+/// [`candidates_of`]'s, the budget's and the stop's.
+pub(crate) fn candidates_within<'a>(
+    body: &'a Brep,
+    face: FaceId,
+    budget: &mut Budget,
+    stop: &Stop,
+) -> Result<Vec<Candidate<'a>>, TraceError> {
+    listed(
+        body,
+        |_| false,
+        face,
+        || {
+            stop.check().map_err(|_| TraceError::Stopped)?;
+            Ok(budget.charge(1)?)
+        },
+    )
+}
+
+/// The boundary edges of `face` but those `own` names, `each` asked before every use of it.
 fn listed(
     body: &Brep,
     own: impl Fn(EdgeId) -> bool,
     face: FaceId,
+    mut each: impl FnMut() -> Result<(), TraceError>,
 ) -> Result<Vec<Candidate<'_>>, TraceError> {
     let f = body.face(face).ok_or(TraceError::RegionUnproved { face })?;
     let mut out: Vec<Candidate<'_>> = Vec::new();
     for lp in f.loops() {
         for u in lp.uses() {
+            each()?;
             let edge = u.edge();
             let id = edge.id();
             // an edge used twice by the face's loops has two fins on it: only then can it
@@ -3008,6 +3032,74 @@ mod tests {
         }
         let (touches, _) = notched(0.0);
         assert!(touches.is_err(), "{touches:?}");
+    }
+
+    /// Row `PF10570`: a circle of radius 0.02 by a ball's pole, stored 9e-6 too high, has a fence
+    /// within an accuracy of 1e-5, but the fence's own cut has the radius 0.0148. A crossing there
+    /// stands 5e-3 off the edge: the candidate is dropped. One on the edge is taken.
+    #[test]
+    fn a_crossing_off_a_small_circle_s_edge_is_dropped() {
+        use super::{Across, Approach, Candidate, Leaver, Root};
+        use scx_curve::{Circle, Curve};
+        use scx_num::frame::{Frame, Sense};
+        use scx_num::units::Length;
+        use scx_num::vector3d::{Point3, Vec3};
+        use scx_surface::{Sphere, Surface};
+        let mm = Length::from_mm;
+        let doc = scx_brep::Document::default();
+        let body =
+            scx_testkit::bodies::made::block(&Frame::WORLD, [mm(10.0), mm(8.0), mm(8.0)], &doc)
+                .unwrap()
+                .body;
+        let edge = body.edges().next().unwrap().id();
+        let (mut budget, stop) = (Budget::new(10_000_000), scx_num::budget::Stop::new());
+        let traced = crate::trace(
+            &body,
+            &crate::Chain::new(&body, &[edge]).unwrap(),
+            &crate::Size::Radius(mm(2.0)),
+            scx_surface::blend::Section::Circle,
+            mm(1e-4),
+            &mut budget,
+            &stop,
+        )
+        .unwrap();
+        let run = &traced.runs()[0];
+        let lv = Leaver {
+            body: &body,
+            end_vertex: None,
+            run,
+            blend: run.blend(),
+            j: 0,
+            face: run.faces()[0],
+            surface: run.blend().supports()[0].surface(),
+            inward: Approach::Above,
+            licence: None,
+        };
+        let high = (100.0_f64 - 0.02 * 0.02).sqrt() + 9e-6;
+        let z = Vec3::new(0.0, 0.0, 1.0);
+        let at = Frame::new(Point3::new(0.0, 0.0, high), z, Vec3::new(1.0, 0.0, 0.0)).unwrap();
+        let circle = Curve::Circle(Circle::new(at, mm(0.02), Sense::Forward).unwrap());
+        let ball = Surface::Sphere(Sphere::new(Frame::WORLD, mm(10.0), Sense::Forward).unwrap());
+        let end = body.edge(edge).unwrap().ends()[0];
+        let c = Candidate {
+            edge,
+            onto: run.faces()[1],
+            across: Across::Seam,
+            curve: &circle,
+            interval: [0.0, core::f64::consts::TAU],
+            accuracy: 1e-5,
+            ends: [(end, circle.point(0.0)); 2],
+        };
+        assert!(super::fence::fence(&ball, &c, true, None).is_some());
+        let own = (100.0 - high * high).sqrt();
+        for (radius, taken) in [(own, false), (0.02, true)] {
+            let point = Point3::new(radius * fmath::cos(1.0), radius * fmath::sin(1.0), high);
+            let mut best = None;
+            let root = Root::at(Ivl::from(0.5), point, 1e-9);
+            let on = lv.offer(&mut best, 0, &c, root, 0, &mut budget, &stop);
+            assert_eq!(on.unwrap(), taken, "{radius}");
+            assert_eq!(best.is_some(), taken, "{radius}");
+        }
     }
 
     /// Row `PF9482`: a rail along `x`, read over `x` from 3 to 7, with crossings at 4 and at 6

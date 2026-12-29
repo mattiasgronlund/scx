@@ -125,9 +125,7 @@ pub(super) fn foot(
             .filter(|(_, z)| *z > from + zone)
             .min_by(|x, y| x.1.total_cmp(&y.1));
         let Some((g, to)) = tread else { continue };
-        if let Recognised::Found(_) =
-            scx_local::blend::identify(b, id, cx).map_err(OffsetError::Local)?
-        {
+        if let Recognised::Found(_) = crate::blends::identified(b, id, cx)? {
             rounds.push(Round { face: id, from, to });
             treads.insert(g);
         }
@@ -409,7 +407,7 @@ fn order(
 /// `body` with its NURBS faces read as the analytic surfaces they are,
 /// where one of them is an end or two faces from it; `None` where none is
 /// or none may be.
-pub(super) fn read(
+pub(crate) fn read(
     body: &Brep,
     asks: &[(FaceId, Length)],
     cx: &mut Cx<'_>,
@@ -649,16 +647,16 @@ pub(crate) fn past_flush(
 /// # Errors
 ///
 /// That reading's.
-pub(super) fn parted(
+pub(crate) fn parted<C>(
     body: &Brep,
     asks: &[(FaceId, Length)],
-    made: &Done<Moved>,
+    made: &Done<C>,
     cx: &mut Cx<'_>,
 ) -> Result<Vec<FaceId>, OffsetError> {
-    let zone = body.resolution().zone().mm();
     // An end stands on one lump, and each piece keeps a face of it.
     let apart: Vec<_> = asks
         .iter()
+        .copied()
         .filter(|(id, _)| {
             body.face(*id).is_some_and(|end| {
                 lumps(&made.body, &carried(made, &own_faces(body, end))).len() > 1
@@ -668,6 +666,21 @@ pub(super) fn parted(
     if apart.is_empty() {
         return Ok(Vec::new());
     }
+    parting(body, &apart, cx)
+}
+
+/// Those of `asks`, ends whose lump of `body` their pull left in more than one piece, that came past no face that
+/// faces as the end does ([`parted`]).
+///
+/// # Errors
+///
+/// That of the reading of the nets.
+pub(crate) fn parting(
+    body: &Brep,
+    asks: &[(FaceId, Length)],
+    cx: &mut Cx<'_>,
+) -> Result<Vec<FaceId>, OffsetError> {
+    let zone = body.resolution().zone().mm();
     let analytic = read(body, asks, cx)?;
     let b = analytic.as_ref().unwrap_or(body);
     let passes = |&&(id, d): &&(FaceId, Length)| {
@@ -675,15 +688,15 @@ pub(super) fn parted(
             .and_then(|end| level(end, b, -1.))
             .is_some_and(|l| l.treads.iter().any(|z| *z <= zone - d.mm()))
     };
-    Ok(apart
-        .into_iter()
+    Ok(asks
+        .iter()
         .filter(|ask| !passes(ask))
         .map(|&(id, _)| id)
         .collect())
 }
 
 /// The faces that `made` leaves of `stock`.
-pub(super) fn carried(made: &Done<Moved>, stock: &BTreeSet<FaceId>) -> BTreeSet<FaceId> {
+pub(super) fn carried<C>(made: &Done<C>, stock: &BTreeSet<FaceId>) -> BTreeSet<FaceId> {
     let kept = |&f: &FaceId| made.changes.faces.kept(f);
     stock.iter().flat_map(kept).collect()
 }
@@ -775,6 +788,44 @@ pub(super) fn leans(b: &Brep, asks: &[(FaceId, Length)]) -> bool {
         past |= leaning && met;
     }
     past
+}
+
+/// Whether ends of a body of planes, all moved into the stock, run on past the end of a face
+/// beside them ([`scx_local::only_a_lip`], row `PF10599`): the slope of a pocket sunk past the
+/// floor beside it. Where the end has other ways on, as at a corner of
+/// four sloping faces, the move is left as it was. The local edit has no place for the lip it cuts there, and the space it
+/// sweeps would leave the stock behind that corner standing. The winding route cuts it.
+///
+/// perf: every move of flat faces into the stock reads the corners of the faces moved. The rest of the
+/// body is read only where one of them has no way on but a lip.
+pub(super) fn runs_past(
+    b: &Brep,
+    asks: &[(FaceId, Length)],
+    cx: &mut Cx<'_>,
+) -> Result<bool, OffsetError> {
+    let zone = b.resolution().zone().mm();
+    let mut budget = cx.budget();
+    let mut meter = scx_local::Meter::new(&mut budget, cx.stop);
+    let past = runs_past_on(b, asks, zone, &mut meter);
+    cx.scratch.note_charged(budget.used());
+    past.map_err(OffsetError::of_read)
+}
+
+fn runs_past_on(
+    b: &Brep,
+    asks: &[(FaceId, Length)],
+    zone: f64,
+    meter: &mut scx_local::Meter<'_>,
+) -> Result<bool, scx_local::LocalError> {
+    let mut goes = Vec::new();
+    for &(f, d) in asks {
+        meter.spend(1)?;
+        if d.mm() >= -zone {
+            return Ok(false);
+        }
+        goes.push((f, scx_local::Goes::Out(d.mm())));
+    }
+    Ok(scx_local::only_a_lip(b, &goes, meter)? && crate::planar::all_flat(b, meter)?)
 }
 
 /// `travel`, or the level within the zone of it that the end lands on: a

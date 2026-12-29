@@ -41,7 +41,8 @@
 //! tangent plane, square to the spine, read in the plane of the two feet's normals. A
 //! distance and angle is converted at the middle: by the wedge where
 //! both supports' sections square to the edge are lines, and beside a curved face by the
-//! true chamfer's feet, its line ending on that face (row `BL30`, `crate::angle`).
+//! true chamfer's feet, its line ending on that face (row `BL30`, `crate::angle`). One whose feet
+//! stand past those faces is asked by its two distances (row `PF9530`, `crate::angle_feet`).
 //!
 //! A chamfer is a chord, or a conic tangent to both faces at its feet (row `PF1391`, the
 //! pin's two-distance fillet: [`crate::two_distance_conic`]); asked with another section it
@@ -1063,9 +1064,7 @@ impl Size {
                 along,
             }) if self.held_law(section) => {
                 let d = positive(distance)?;
-                if !(angle.is_finite() && angle > 0.0) {
-                    return Err(SizeError::AngleOutOfRange { angle });
-                }
+                angle_in_range(angle)?;
                 let far = d.mm() * fmath::sin(angle) / fmath::sin(wedge + angle);
                 let far = if angle + wedge < PI && far.is_finite() {
                     Length::from_mm(far)
@@ -1249,9 +1248,7 @@ impl Size {
                 along,
             } => {
                 let d = positive(distance)?;
-                if !(angle.is_finite() && angle > 0.0) {
-                    return Err(SizeError::AngleOutOfRange { angle });
-                }
+                angle_in_range(angle)?;
                 if angle + wedge >= PI {
                     return Err(SizeError::AngleTooLarge {
                         edge,
@@ -1270,6 +1267,21 @@ impl Size {
             [_, f] if f == along => Ok([d[1], d[0]]),
             _ => Err(SizeError::NotAlong { edge, face: along }),
         }
+    }
+}
+
+/// A chamfer's `angle` lies between the face it is asked on and that face's other side, inside
+/// `(0, π)`: checked before its sine or cosine is read, which a full turn more leaves as they were
+/// (row `PF11621`).
+///
+/// # Errors
+///
+/// [`SizeError::AngleOutOfRange`].
+pub(crate) fn angle_in_range(angle: f64) -> Result<(), SizeError> {
+    if angle > 0.0 && angle < PI {
+        Ok(())
+    } else {
+        Err(SizeError::AngleOutOfRange { angle })
     }
 }
 
@@ -1345,7 +1357,7 @@ pub enum SizeError {
         /// The body's zone.
         zone: Length,
     },
-    /// A chamfer's angle is not finite and above zero.
+    /// A chamfer's angle is not inside `(0, π)`.
     AngleOutOfRange {
         /// The angle, radians.
         angle: f64,
@@ -1623,10 +1635,7 @@ impl fmt::Display for SizeError {
                 zone.mm()
             ),
             Self::AngleOutOfRange { angle } => {
-                write!(
-                    f,
-                    "the chamfer's angle {angle} is not finite and above zero"
-                )
+                write!(f, "the chamfer's angle {angle} is not inside (0, pi)")
             }
             Self::NoWedge { wedge, .. } => {
                 write!(f, "the wedge {wedge} at the edge is not inside (0, pi]")

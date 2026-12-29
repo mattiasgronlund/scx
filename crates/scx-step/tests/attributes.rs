@@ -677,7 +677,8 @@ fn a_shared_list_of_no_items_is_walked_within_the_files_limit() {
 
 /// What an attribute can be on: a part, an occurrence (itself or by its shape), one further down
 /// an assembly, faces, edges, vertices and bodies by either way an aspect names them, and a
-/// dimension, a tolerance and a datum feature.
+/// dimension, a tolerance and a datum feature. The direction a runout is measured from adds
+/// nothing to the group it starts from.
 #[test]
 fn an_attribute_is_on_what_its_property_is_of() {
     let entities = "#40=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#12,#12,'R1');\n\
@@ -701,7 +702,9 @@ fn an_attribute_is_on_what_its_property_is_of() {
          #71=FLATNESS_TOLERANCE('','',#72,#70);\n\
          #73=DATUM_FEATURE('','',#13,.T.);\n\
          #74=( GEOMETRIC_TOLERANCE('','',#72,#50) POSITION_TOLERANCE() );\n\
-         #75=( ANGULAR_LOCATION(.SMALL.) DIMENSIONAL_LOCATION() SHAPE_ASPECT_RELATIONSHIP('','',#50,#59) );\n"
+         #75=( ANGULAR_LOCATION(.SMALL.) DIMENSIONAL_LOCATION() SHAPE_ASPECT_RELATIONSHIP('','',#50,#59) );\n\
+         #76=SHAPE_ASPECT_RELATIONSHIP('','',#62,#67);\n\
+         #77=RUNOUT_ZONE_ORIENTATION_REFERENCE_DIRECTION(#78,#76);\n"
         .to_owned();
     let shape = |aspect, items: &[Item]| On::Shape {
         definition: Some(PART),
@@ -840,13 +843,19 @@ fn what_is_read_elsewhere_is_not_an_attribute() {
 
 /// The other readers know a property by its own whole name. One that only ends like theirs is an
 /// attribute, with an association or alone, and so is one whose general property has the name of
-/// theirs. A property of their name is theirs whatever its general property is called, but not
-/// where it has no value of its own, which they do not look for in the general one.
+/// theirs, and one of another name that an association makes an attribute and its description a
+/// validation property: they would not give its value (a text here). A property of their name is
+/// theirs whatever its general property is called, but not where it has no value of its own, which they do not look for in the general one.
 #[test]
 fn only_a_name_another_reader_takes_is_left_to_it() {
     let own = |name: &str| format!("PROPERTY_DEFINITION('{name}'");
     let renamed = |at, general: &str, name: &str| {
         attribute(at, general, PART, &text("blue")).replace(&own(general), &own(name))
+    };
+    let described = |at, name: &str, description: &str| {
+        let was = format!("{},''", own(name));
+        attribute(at, name, PART, &text("blue"))
+            .replace(&was, &format!("{},'{description}'", own(name)))
     };
     let entities = attribute(100, "supplier validation property", PART, &text("blue"))
         + &renamed(110, "geometric validation property", "colour")
@@ -855,7 +864,15 @@ fn only_a_name_another_reader_takes_is_left_to_it() {
         + &attribute(140, "attribute validation property", PART, &text("blue"))
         + &renamed(150, "colour", " PMI Validation Property ")
         + &renamed(160, "colour", "geometric validation property")
-            .replace("REPRESENTATION(#161,", "REPRESENTATION(#160,");
+            .replace("REPRESENTATION(#161,", "REPRESENTATION(#160,")
+        + &described(170, "volume of #20", "Geometric Validation Property")
+        + &described(180, "views", "pmi validation property")
+        + &described(190, "facets", "tessellated validation property")
+        + &described(
+            200,
+            "attribute validation property",
+            "geometric validation property",
+        );
     let read = all(&file(MM, &entities));
     let found: Vec<(u64, &str)> = read
         .attributes
@@ -872,6 +889,10 @@ fn only_a_name_another_reader_takes_is_left_to_it() {
             (130, "supplier validation property"),
             (145, "attribute validation property"),
             (165, "colour"),
+            (175, "volume of #20"),
+            (185, "views"),
+            (195, "facets"),
+            (205, "attribute validation property"),
         ]
     );
     assert_eq!(reasons(&read.left_out), [(155, Reason::Validation)]);

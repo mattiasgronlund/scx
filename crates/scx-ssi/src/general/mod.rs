@@ -47,6 +47,7 @@ mod coincide;
 mod compact;
 mod cover;
 mod difference;
+mod feet;
 mod field;
 mod flat;
 mod form_runs;
@@ -128,7 +129,9 @@ pub(crate) use march::solve4;
 use pieces::{CellStore, Keep, SideId, turned};
 use tacnode::Tacnode;
 use touch_end::{AtRim, TouchEnd, touch_end};
-pub use touch_end::{ball_box, height_hessian, height_hessian_over, tangency};
+pub use touch_end::{
+    ball_box, height_hessian, height_hessian_over, height_rounding, neck_is_corner, tangency,
+};
 pub use tube::{TouchingLoop, touching_loop};
 
 /// Where `a` over `ae` meets `b` over `be`, by the general method (module docs). The
@@ -588,6 +591,10 @@ pub enum RimCrossing {
         side: usize,
         /// Where on that side's surface.
         uv: Point2,
+        /// Whether the caller has decided that the curves part here: that this is a crossing of its own
+        /// beside a neck, and no part of a node in it (row `PF9974`). Two such crossings beside a touch
+        /// are not asked again how the curves bend there.
+        parted: bool,
     },
     /// Two rims cross where both faces are tangent to one support: the contact lines of two
     /// rounds on a face (row PF6586). The surfaces' own curves cross there, and nets that stand
@@ -856,7 +863,11 @@ fn spindles_by(
         let turned: Vec<RimCrossing> = crossings
             .iter()
             .map(|c| match *c {
-                RimCrossing::Through { side, uv } => RimCrossing::Through { side: 1 - side, uv },
+                RimCrossing::Through { side, uv, parted } => RimCrossing::Through {
+                    side: 1 - side,
+                    uv,
+                    parted,
+                },
                 // The form finds its own nodes.
                 c @ (RimCrossing::Node { .. } | RimCrossing::Touch { .. }) => c,
             })
@@ -1313,9 +1324,10 @@ fn moved_in(
                 // Last, where pairs of pieces were left undecided: the pin's interior start
                 // points (`find_interior_curves_from_node_pairs`), each such pair searched from
                 // its middles and the march seeded where the search lands (rows PF3638, PF4230).
+                let met = met_at([a, b], &crossings);
                 if matches!(e, SsiError::Unresolved { .. } | SsiError::NodeArms { .. })
                     && let Some((t, owed)) =
-                        searched([a, b], [ae, be], acc, res, within, rule, budget, stop)?
+                        searched([a, b], [ae, be], acc, res, within, rule, &met, budget, stop)?
                     && let Some(t) = held(t, budget)?
                 {
                     return Ok((t, Some(owed)));
@@ -1668,9 +1680,11 @@ fn traced_over(
     let crossings: Vec<RimCrossing> = crossings
         .iter()
         .map(|c| match *c {
-            RimCrossing::Through { side, uv } if swap => {
-                RimCrossing::Through { side: 1 - side, uv }
-            }
+            RimCrossing::Through { side, uv, parted } if swap => RimCrossing::Through {
+                side: 1 - side,
+                uv,
+                parted,
+            },
             c => c,
         })
         .collect();
@@ -1738,6 +1752,8 @@ fn traced_over(
             stop,
         );
     }
+    // perf: a point of a surface per proved crossing.
+    let met = met_at([a, b], &crossings);
     let found = survey.candidates();
     // The nodes the caller states, each taken only where the two surfaces are proved to touch
     // there, crossing, at the resolution ([`touch_end::stated_node`]). Any other is left out and
@@ -1893,7 +1909,10 @@ fn traced_over(
                             ae,
                             &s,
                             true,
-                            &back,
+                            Near {
+                                ends: &back,
+                                met: &met,
+                            },
                             Some(within),
                             gaps,
                             rule,
@@ -1922,7 +1941,10 @@ fn traced_over(
                     be,
                     &survey,
                     swap,
-                    &ends,
+                    Near {
+                        ends: &ends,
+                        met: &met,
+                    },
                     Some(within),
                     gaps,
                     rule,
@@ -1975,7 +1997,10 @@ fn traced_over(
         be,
         &survey,
         swap,
-        &[],
+        Near {
+            ends: &[],
+            met: &met,
+        },
         Some(within),
         gaps,
         rule,
@@ -2233,6 +2258,30 @@ fn empty_stands(
     }
 }
 
+/// What the survey is told of the places where the two surfaces come together.
+#[derive(Clone, Copy, Default)]
+struct Near<'a> {
+    /// Common tangencies proved before it, where branches end.
+    ends: &'a [TouchEnd],
+    /// The caller's proved crossings of the faces' edges with the other surface
+    /// ([`RimCrossing::Through`]): two of them beside a touch say that the curves go by it
+    /// ([`TouchEnd::is_between`]).
+    met: &'a [(Point3, bool)],
+}
+
+/// The points of the crossings `crossings` proves on the surfaces `s`.
+fn met_at(s: [&Surface; 2], crossings: &[RimCrossing]) -> Vec<(Point3, bool)> {
+    let [a, b] = s;
+    (crossings.iter())
+        .filter_map(|c| match *c {
+            RimCrossing::Through { side, uv, parted } => {
+                Some((if side == 0 { a } else { b }.point(uv), parted))
+            }
+            RimCrossing::Node { .. } | RimCrossing::Touch { .. } => None,
+        })
+        .collect()
+}
+
 /// The survey's plans traced: the pair's answer where no side has an implicit form, and where
 /// the field path refuses a square it cannot resolve.
 fn marched(
@@ -2242,7 +2291,7 @@ fn marched(
     be: &Extent2d,
     survey: &Survey,
     swap: bool,
-    touch: &[TouchEnd],
+    touch: Near<'_>,
     aim: Option<Length>,
     gaps: Option<[f64; 2]>,
     rule: Rule,
@@ -2268,7 +2317,7 @@ fn surveyed(
     be: &Extent2d,
     survey: &Survey,
     swap: bool,
-    touch: &[TouchEnd],
+    touch: Near<'_>,
     aim: Option<Length>,
     gaps: Option<[f64; 2]>,
     rule: Rule,
@@ -2316,7 +2365,7 @@ fn settled(
     survey: &Survey,
     swap: bool,
     search: bool,
-    touch: &[TouchEnd],
+    touch: Near<'_>,
     aim: Option<Length>,
     gaps: Option<[f64; 2]>,
     rule: Rule,
@@ -2325,7 +2374,7 @@ fn settled(
     budget: &mut Budget,
     stop: &Stop,
 ) -> Result<(Traced, bool), SsiError> {
-    let mut ends = touch.to_vec();
+    let mut ends = touch.ends.to_vec();
     settled_to(
         [a, b],
         [ae, be],
@@ -2353,7 +2402,7 @@ fn settled_to(
     survey: &Survey,
     swap: bool,
     search: bool,
-    touch: &[TouchEnd],
+    touch: Near<'_>,
     ends: &mut Vec<TouchEnd>,
     aim: Option<Length>,
     gaps: Option<[f64; 2]>,
@@ -2363,6 +2412,7 @@ fn settled_to(
     budget: &mut Budget,
     stop: &Stop,
 ) -> Result<(Traced, bool), SsiError> {
+    let Near { ends: touch, met } = touch;
     let found = survey.candidates();
     let tol = found.tolerance();
     // A valley refuses the whole intersection: its least point, a contact of order above 2
@@ -2445,9 +2495,12 @@ fn settled_to(
     // proved, an end. Sample arm: a touch a curve goes by ([`TouchEnd::is_passed_by`]) is none, and
     // the curves are walked from the seeds past it, as the pin's trace, which has no crossing nodes,
     // walks them.
+    // In both arms a touch between two crossings the caller has proved is none ([`TouchEnd::is_between`],
+    // row PF9974).
     let mut missed: Option<Point3> = None;
     let mut is_end = |t: &TouchEnd| {
-        let past = rule.samples() && t.is_passed_by([a, b], [ae, be], tol);
+        let past =
+            t.is_between(met, tol) || (rule.samples() && t.is_passed_by([a, b], [ae, be], tol));
         if past {
             missed.get_or_insert(t.point);
         }
@@ -2646,6 +2699,36 @@ fn settled_to(
                 && is_end(&t)
             {
                 ends.push(t);
+            }
+        }
+    }
+    // A loop about a common normal of the surfaces crosses no side, and no middle's solve need land
+    // on it: where another curve is found it was left out with nothing said (row PF9780). Its
+    // starts are taken here, before the march, as a pair with a plan has them. One on a curve
+    // found before the search is that curve's.
+    if search && rule.samples() {
+        for pair in &aside {
+            budget.charge(1)?;
+            stop.check()?;
+            if interior::passed_rims(pair, rims, tol, budget, stop)? {
+                continue;
+            }
+            for s in survey.loop_starts(pair, budget, stop)? {
+                let on_known = match known.as_deref_mut() {
+                    Some(known) => known(s.point, s.uv, budget, stop),
+                    None => Ok(false),
+                };
+                match on_known {
+                    Ok(false) => starts.push(s),
+                    Ok(true) => {}
+                    Err(rims::Cut::Undecided) => {
+                        return Err(SsiError::Unresolved {
+                            at: s.point,
+                            size: Length::from_mm(tol),
+                        });
+                    }
+                    Err(rims::Cut::End(e)) => return Err(e),
+                }
             }
         }
     }
@@ -3137,6 +3220,7 @@ fn searched(
     res: Resolution,
     within: Length,
     rule: Rule,
+    met: &[(Point3, bool)],
     budget: &mut Budget,
     stop: &Stop,
 ) -> Result<Option<(Traced, Owed)>, SsiError> {
@@ -3161,7 +3245,7 @@ fn searched(
             &survey,
             swap,
             true,
-            &[],
+            Near { ends: &[], met },
             Some(within),
             None,
             rule,

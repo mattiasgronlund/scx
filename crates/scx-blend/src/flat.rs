@@ -40,10 +40,10 @@ use std::sync::Arc;
 use scx_boolean::{Repair, poles_stay, repaired};
 use scx_brep::op::Cx;
 use scx_brep::{
-    Brep, Changes, Edge, EdgeId, EdgeShape, Face, FaceId, FitCause, PcurveWriteError, Stage,
-    UseGeom, VertexId,
+    Brep, Changes, Edge, EdgeId, EdgeShape, Face, FaceId, FitCause, PcurveWriteError, UseGeom,
+    VertexId,
 };
-use scx_curve::{Curve, CurveError, Line};
+use scx_curve::{Curve, Curve2, CurveError, Line};
 use scx_local::{LocalDefect, LocalError, LocalRefusal, ReplaceUnsupported};
 use scx_num::budget::{Budget, Exhausted, Stop};
 use scx_num::cert::{Basis, Cert, Claim, Owed, Reads, Recorded};
@@ -100,6 +100,15 @@ impl From<Halt> for crate::runout::Missed {
     }
 }
 
+impl From<Halt> for SurfaceError {
+    fn from(h: Halt) -> Self {
+        match h {
+            Halt::Exhausted(e) => Self::Exhausted(e),
+            Halt::Stopped => Self::Stopped,
+        }
+    }
+}
+
 impl From<Halt> for crate::PlanError {
     fn from(h: Halt) -> Self {
         match h {
@@ -138,6 +147,75 @@ pub(crate) fn proved_plane(
         return Ok(None);
     };
     plane_over(s, &over, acc, budget, stop)
+}
+
+/// The normal of the plane `face`'s surface is, a net's proved within `acc` of it over the face's box
+/// ([`cover`], cut at the ends of the net), and whether it may be taken for the whole face's own side: always a
+/// plane's, and a net's where every normal over that box is proved on that side and no part of the face
+/// is on the net's continuation past an end ([`Face::uv_reach_by`]). `None` where no plane is proved.
+/// What is read of the face is paid for before it is read, the first read of its box too.
+///
+/// # Errors
+///
+/// As [`proved_plane`].
+// perf: PF9585: a use of a net's face is one unit, and one for each pole of its image, or of the 3-D
+// spline its image is a chart of; a plane reads none
+pub(crate) fn flat_normal(
+    body: &Brep,
+    face: FaceId,
+    acc: Accuracy,
+    budget: &mut Budget,
+    stop: &Stop,
+) -> Result<Option<(Vec3, bool)>, Halt> {
+    let Some(f) = body.face(face) else {
+        return Ok(None);
+    };
+    let s = f.surface();
+    if let Surface::Plane(p) = s {
+        return Ok(Some((p.normal(Point2::new(0.0, 0.0)).as_vec(), true)));
+    }
+    if !matches!(s, Surface::Nurbs(_)) {
+        return Ok(None);
+    }
+    for u in f.uses() {
+        stop.check().map_err(|_| Halt::Stopped)?;
+        let poles = match u.geom() {
+            UseGeom::Pcurve { curve, .. } => match curve {
+                Curve2::Nurbs(n) => n.points().len(),
+                Curve2::OnChart(c) => match c.curve() {
+                    Curve::Nurbs(n) => n.points().len(),
+                    _ => 0,
+                },
+                _ => 0,
+            },
+            UseGeom::Point(_) => 0,
+        };
+        budget.charge(1 + poles as u64).map_err(Halt::Exhausted)?;
+    }
+    let Some(over) = cover(f) else {
+        return Ok(None);
+    };
+    let (n, sided) = match recognize_kinds(s, &over, acc, RecognizeKinds::Plane, budget, stop) {
+        Ok(Some(
+            ref r @ Recognized {
+                surface: Surface::Plane(p),
+                deviation,
+                ..
+            },
+        )) if deviation <= acc.length() => (
+            p.normal(Point2::new(0.0, 0.0)).as_vec(),
+            r.owed.is_empty() && r.side_reaches_ends(),
+        ),
+        Err(SurfaceError::Exhausted(e)) => return Err(Halt::Exhausted(e)),
+        Err(SurfaceError::Stopped) => return Err(Halt::Stopped),
+        Ok(_) | Err(_) => return Ok(None),
+    };
+    let reach = f.uv_reach_by(|n| {
+        stop.check().map_err(|_| Halt::Stopped)?;
+        budget.charge(n).map_err(Halt::Exhausted)
+    })?;
+    let all = reach.is_some_and(|r| over.union(r) == over);
+    Ok(Some((n, sided && all)))
 }
 
 /// [`proved_plane`] with the proved bound on the surface's distance from it over the face, zero
@@ -602,50 +680,6 @@ pub(crate) fn cover(f: Face<'_>) -> Option<Extent2d> {
     f.uv_cover().and_then(|b| clipped(f.surface(), b))
 }
 
-/// The uv box of `f` with nothing of the face left out, neither at the cut of a closed net
-/// ([`Face::uv_cover`]) nor past an open end, where the surface runs on by its end piece. Every
-/// other box of a face is cut to its surface's domain. Here a side is on an end only where every
-/// use is proved on the near side of it ([`UseGeom::stays`]; the face lies within its loops), and
-/// is the loops' own enclosure otherwise: a box that passes an end is a face that may (row
-/// `PF7720`). `None` where there is no box or a loop is not enclosed.
-pub(crate) fn whole<S: Stage>(f: Face<'_, S>) -> Option<Extent2d> {
-    let over = f.uv_cover()?;
-    let domain = f.surface().domain();
-    let side = |axis: ParamAxis, d: ParamDomain, lo: f64, hi: f64| {
-        let ParamDomain::Bounded(d) = d else {
-            return Some((lo, hi));
-        };
-        let on = |k: f64, above: bool| f.uses().all(|u| u.geom().stays(axis, k, above));
-        let (below, above) = (
-            lo <= d.min() && !on(d.min(), true),
-            hi >= d.max() && !on(d.max(), false),
-        );
-        if !below && !above {
-            return Some((lo, hi));
-        }
-        let reach = f.uses().try_fold(Ivl::new(lo, hi), |all, u| {
-            let p = match u.geom() {
-                UseGeom::Point(p) => Point2::new(Ivl::from(p.x), Ivl::from(p.y)),
-                UseGeom::Pcurve { curve, interval } => {
-                    curve.enclose_over(interval.min(), interval.max())
-                }
-            };
-            let x = match axis {
-                ParamAxis::U => p.x,
-                ParamAxis::V => p.y,
-            };
-            (x.lo.is_finite() && x.hi.is_finite()).then(|| all.hull(x))
-        })?;
-        Some((
-            if below { reach.lo } else { lo },
-            if above { reach.hi } else { hi },
-        ))
-    };
-    let (u0, u1) = side(ParamAxis::U, domain.u, over.x_min(), over.x_max())?;
-    let (v0, v1) = side(ParamAxis::V, domain.v, over.y_min(), over.y_max())?;
-    Extent2d::from_bounds(u0, v0, u1, v1)
-}
-
 /// The patch of the NURBS surface of `face` the face lies on, proved within `acc` of a plane
 /// as [`proved_plane`] proves it, for a caller that reads the plane off the patch itself.
 /// `None` where none is proved, or for another surface.
@@ -979,6 +1013,17 @@ impl Flats {
         };
         Self {
             given: nets.iter().filter_map(plane).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// `nets`, each with a point and the normal of its tangent plane, on which its caller has shown it
+    /// to lie: for a question asked of the faces ([`Self::facing_read`]), promoted or not. No face is
+    /// put on its plane from this value.
+    pub(crate) fn seen(nets: &[(FaceId, Point3, Vec3)]) -> Self {
+        let given = Self::given(nets).given;
+        Self {
+            read: given.into_iter().map(|(f, p)| (f, (0, Some(p)))).collect(),
             ..Self::default()
         }
     }
@@ -2028,21 +2073,49 @@ pub(crate) fn flatten(
     let with = planes.as_slice();
     let on = on.as_ref().unwrap_or(body);
     let given = kept_lines(on, with, tol, &mut cx.budget(), cx.stop);
-    let mut done = scx_local::replace_faces_given(on, with, given, cx)?;
-    if let Some(first) = first {
-        done.changes = first.then(done.changes, &done.body, |o| o);
-    }
+    let done = scx_local::replace_faces_given(on, with, given, cx)?;
+    let changes = match first {
+        Some(first) => first.then(done.changes, &done.body, |o| o),
+        None => done.changes,
+    };
+    held_still(body, with, done.body, changes, tol)
+}
+
+/// [`flatten`] of faces put on planes alone, their edges kept as `given` ([`kept_lines`]).
+///
+/// # Errors
+///
+/// Those of [`flatten`].
+pub(crate) fn flatten_given(
+    body: &Brep,
+    with: &[(FaceId, Surface)],
+    given: BTreeMap<EdgeId, Curve>,
+    tol: f64,
+    cx: &mut Cx<'_>,
+) -> Result<(Brep, Changes), LocalError> {
+    let done = scx_local::replace_faces_given(body, with, given, cx)?;
+    held_still(body, with, done.body, done.changes, tol)
+}
+
+/// `at`, `body` with the faces `with` on their planes, where no edge or face moved past `tol`.
+fn held_still(
+    body: &Brep,
+    with: &[(FaceId, Surface)],
+    at: Brep,
+    changes: Changes,
+    tol: f64,
+) -> Result<(Brep, Changes), LocalError> {
     for (face, _) in with {
-        let moved = crate::crease::moved(body, &done.body, *face, tol);
+        let moved = crate::crease::moved(body, &at, *face, tol);
         let mut edges = body
             .face(*face)
             .into_iter()
             .flat_map(|f| f.uses().map(|u| u.record().edge).collect::<Vec<_>>());
-        if let Some(edge) = edges.find(|e| moved || !edge_stays(body, &done.body, *e, tol)) {
+        if let Some(edge) = edges.find(|e| moved || !edge_stays(body, &at, *e, tol)) {
             return Err(ReplaceUnsupported::EdgeMoves { edge }.into());
         }
     }
-    Ok((done.body, done.changes))
+    Ok((at, changes))
 }
 
 /// `body` with each face of `walls` on the cylinder or sphere [`Flats::wall`] proved it, or the
@@ -2114,11 +2187,12 @@ pub(crate) fn put_on(
         .map_err(|u| LocalDefect::Finish(u.cause).into())
 }
 
-/// The lines and circles of the edges between a face of `with` and a face left on another kind
+/// The lines, circles and ellipses of the edges between a face of `with` and a face left on another kind
 /// than a plane, where the curve is still on the new plane: taken as they are instead of traced
 /// again ([`flatten`], and the crease trim's own replacement). A circle (a post's top rim
 /// beside its wall, row `PF7233`) traced again is not the curve it was, which [`edge_stays`]
-/// refuses; it is kept where all of it is within `tol / 2` of the plane ([`stays_on`]). So is any
+/// refuses; it is kept where all of it is within `tol / 2` of the plane ([`stays_on`]). So is an ellipse
+/// (a round of varying radius ended on a wall, row `PF9730`: traced again it moved 2e-8), and any
 /// other NURBS curve (the foot of a bowed wall, row `PF7037`), by its control points
 /// ([`hull_on`]). A trace of such a line has thousands of control points, and every later step
 /// reads them all. Where the line is the net's own side, the plane is off it by rounding:
@@ -2181,15 +2255,14 @@ pub(crate) fn kept_lines(
             }
             let straight = line_of(curve, *interval, 0.5 * tol);
             let read = match (curve, straight) {
-                (Curve::Circle(_) | Curve::Line(_), _) | (Curve::Nurbs(_), None) => {
-                    Some(curve.clone())
-                }
+                (Curve::Circle(_) | Curve::Ellipse(_) | Curve::Line(_), _)
+                | (Curve::Nurbs(_), None) => Some(curve.clone()),
                 (_, Some((a, dir))) => Line::new(a, dir).ok().map(Curve::Line),
                 _ => None,
             };
             // the old curve's own ends decide: it is within half the tolerance of its line
             let mut stays = |s: &Surface| match (curve, s) {
-                (Curve::Line(_) | Curve::Circle(_), _) => {
+                (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), _) => {
                     stays_on(curve, *interval, s, 0.5 * tol, budget, stop)
                 }
                 (Curve::Nurbs(c), Surface::Plane(p)) if straight.is_none() => {
@@ -2297,7 +2370,7 @@ fn stays_on(
 
 /// Whether `a` and `b` are one curve, each piece's end within `tol` of the other's: the curve
 /// between the two ends' parameters is boxed. A replacement inverts a kept curve's ends anew
-/// (row PF7037), so they differ by rounding, and on a circle by whole turns.
+/// (row PF7037), so they differ by rounding, and on a circle or an ellipse by whole turns.
 fn same_piece(a: &EdgeShape, b: &EdgeShape, tol: f64) -> bool {
     let (
         EdgeShape::Curve {
@@ -2313,7 +2386,7 @@ fn same_piece(a: &EdgeShape, b: &EdgeShape, tol: f64) -> bool {
         return false;
     };
     let turns = match c {
-        Curve::Circle(_) => {
+        Curve::Circle(_) | Curve::Ellipse(_) => {
             let turn = core::f64::consts::TAU;
             ((j.min() - i.min()) / turn).round() * turn
         }

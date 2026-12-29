@@ -46,7 +46,7 @@ use scx_surface::{
 };
 
 use crate::ball_ring::{
-    Ring, SeamAtPlane, on_edge, passes_by, seam_at_plane, seam_dip, seam_surface,
+    Ring, SeamAtPlane, on_edge, passes_by, seam_at_plane, seam_dip, seam_past_rim, seam_surface,
 };
 use crate::clear::Clear;
 use crate::error::{BooleanDefect, BooleanError, BooleanUnsupported, NurbsSite};
@@ -54,7 +54,7 @@ use crate::faceface::{read_spindles, spindle_torus};
 use crate::geom::{EdgeFoot, Operands, Side, edge_foot, face_foot, recorded, surface_foot};
 use crate::given::{Given, Lies, Rail, Rails, false_fact, of_edge_face};
 use crate::over_seam::{OverSeams, SeamMemo};
-use crate::own_crossing::OwnCrossings;
+use crate::own_crossing::{OwnCrossings, SeamPast};
 use crate::reading::Readings;
 use crate::sampled;
 use crate::together::together;
@@ -781,7 +781,7 @@ impl Sampling {
     }
 
     /// Keeps that the result owes `owed` for a search between these faces.
-    fn owe_on(&mut self, owed: Owed, faces: Vec<(Side, FaceId)>) {
+    pub(crate) fn owe_on(&mut self, owed: Owed, faces: Vec<(Side, FaceId)>) {
         let what = Rests::Search(owed);
         let taken = Taken { what, faces };
         if !self.taken.contains(&taken) {
@@ -2896,6 +2896,23 @@ fn vertex_on_edge(
     else {
         return Ok(None);
     };
+    // PF7694: a pole on the arc its ball cuts within the reach beside the edge is on the edge, which
+    // stands for that arc ([`crate::faceface::dip_closed`]), whatever the edge's other face says.
+    // perf: a read of the vertex's faces per vertex on an edge; two closed forms only for a pole.
+    let zone = ops.a.resolution().zone().mm();
+    if let (Some((k, at)), EdgeShape::Curve { curve, .. }) = (pole_of(ops.of(side), v), ed.shape())
+        && ed.fins().any(|fin| {
+            let wall = ops.of(side.other()).face(fin.face).map(Face::surface);
+            let Some(Surface::Plane(p)) = wall else {
+                return false;
+            };
+            Ring::on_plane(k, p, reach, zone).is_some_and(|ring| {
+                ring.ends_at(p, (curve, fin.sense), reach) && ring.holds(at, reach)
+            })
+        })
+    {
+        return Ok(Some((foot, reach)));
+    }
     // PF2882: a sphere's pole apart from a face the edge lies on is apart from the edge.
     for fin in ed.fins() {
         if let Some(g) = ops.of(side.other()).face(fin.face)
@@ -3363,8 +3380,10 @@ fn clear_of(
     if p.distance(at) > reach {
         return Ok(Some(false));
     }
-    if let (Surface::Sphere(k), Surface::Sphere(s)) = (k, other.surface())
-        && Ring::of(k, s, reach, ops.a.resolution().zone().mm())
+    // PF7694: a pole inside the cap a ball sinks through a plane, away from the rim, as inside the lens
+    // of two balls: however shallow, the two meet on their circle alone.
+    if let Surface::Sphere(k) = k
+        && Ring::with(k, other.surface(), reach, ops.a.resolution().zone().mm())
             .is_some_and(|ring| ring.clear_of(p, reach))
     {
         return Ok(Some(true));
@@ -4918,9 +4937,13 @@ fn on_face(
                 Some(Surface::Nurbs(_)) => net_turned(ops, side, ed, promotes, budget, stop)?,
                 k => k.map(|k| (k.clone(), 0.0)),
             }
-            .and_then(|(k, off)| seam_at_plane((&k, off), c, (p, gap), *t, reach))
+            .and_then(|(k, off)| seam_at_plane((&k, off), c, (p, gap), *t, (reach, zone)))
             .map(|met| (c, met))
         }
+        // PF7694: the touch may be past the face's rim, with a crossing still in the face.
+        (Curve::Circle(c), Surface::Plane(p), []) => seam_surface(ops.of(side), ed)
+            .and_then(|k| seam_past_rim(k, (c, *interval), (p, gap), (reach, zone)))
+            .map(|met| (c, met)),
         _ => None,
     };
     if let Some((c, met)) = met {
@@ -5247,16 +5270,21 @@ fn on_face(
     // perf: one closed-form root pair per tangent hit of a line on a sphere; for a cylinder,
     // the root pair, and once per edge-face pair with a tangent hit, the pair accuracy and one
     // plane section per plane face of the edge.
-    let planes_cross = if let (Curve::Line(_), Surface::Cylinder(k)) = (curve, fc.surface())
-        && hits.iter().any(|h| {
-            matches!(
-                h,
-                CurveSurfaceHit::Point {
-                    contact: HitContact::Tangent,
-                    ..
-                }
-            )
-        }) {
+    let line_touches = matches!(
+        (curve, fc.surface()),
+        (Curve::Line(_), Surface::Cylinder(_))
+    ) && hits.iter().any(|h| {
+        matches!(
+            h,
+            CurveSurfaceHit::Point {
+                contact: HitContact::Tangent,
+                ..
+            }
+        )
+    });
+    let planes_cross = if let Surface::Cylinder(k) = fc.surface()
+        && line_touches
+    {
         let mut all = true;
         for fin in ed.fins() {
             let Some(g) = ops.of(side).face(fin.face) else {
@@ -5292,12 +5320,47 @@ fn on_face(
     } else {
         false
     };
+    // A seam can dip less than the reach between two branches of the section (#698): it is
+    // split where each crosses it. One that passes as close outside, the section off it, meets
+    // nothing: a place on it there would be on neither body's edge.
+    let past = if let (Curve::Line(l), Surface::Cylinder(_)) = (curve, fc.surface()) {
+        (touched.apart()).seam_past(ops, (side, ed), (l, *interval), fc, reach, budget, stop)?
+    } else {
+        None
+    };
+    let clear = past == Some(SeamPast::Clear);
+    // PF10947: `seam_past` leaves walls that lean by no more than a hundredth to what is read of them here. Such a seam
+    // over the neck of the section is cut too where each branch crosses it, farther apart than the reach.
+    // perf: once per seam of a cylinder with a touch on another that leans so little: arithmetic on the two frames.
+    // A seam has two fins, both of its one face; an open edge has one. No radial list is walked.
+    let mut fins = ed.fins();
+    let slight_wall = match (line_touches, fins.len(), fins.next(), fins.next()) {
+        (true, 2, Some(x), Some(y)) if x.face == y.face => (ops.of(side).face(x.face))
+            .filter(|g| crate::own_crossing::lean_slightly(g.surface(), fc.surface())),
+        _ => None,
+    };
+    let seam_crossed = |t: f64| {
+        slight_wall
+            .and_then(|g| Some((g.surface(), g.uv_box()?)))
+            .is_some_and(|(wall, over)| {
+                scx_ssi::analytic::seam_crossed(
+                    (wall, &over),
+                    (fc.surface(), &uv_box),
+                    [acc, face_acc].map(Option::unwrap_or_default),
+                    ops.a.resolution(),
+                    curve.point(t),
+                )
+            })
+    };
     let cylinder_crossings = |t: f64| -> Option<[f64; 2]> {
         let (Curve::Line(l), Surface::Cylinder(k)) = (curve, fc.surface()) else {
             return None;
         };
-        if !planes_cross {
+        if !planes_cross && !matches!(past, Some(SeamPast::Cuts { .. })) && !seam_crossed(t) {
             return None;
+        }
+        if let Some(SeamPast::Cuts { at: Some(at), .. }) = past {
+            return crate::faceface::told_crossings(l, *interval, at, t, reach);
         }
         crate::faceface::proved_cylinder_crossings(l, *interval, k, t, reach)
     };
@@ -5392,6 +5455,30 @@ fn on_face(
             rim_crossings.extend(read.map(|x| (t, x)));
         }
     }
+    // PF10296: a ball's own seam past a post a hair off touching the ball from inside. The section
+    // of the two crosses the seam on both sides of the touch, so the seam is cut there.
+    if let (Curve::Circle(c), Surface::Cylinder(post)) = (curve, fc.surface()) {
+        let mut fins = ed.fins();
+        if let (Some(one), Some(two), None) = (fins.next(), fins.next(), fins.next())
+            && one.face == two.face
+            && let Some(g) = ops.of(side).face(one.face)
+            && let Surface::Sphere(ball) = g.surface()
+        {
+            for h in &hits {
+                budget.charge(1)?;
+                if let CurveSurfaceHit::Point {
+                    t,
+                    contact: HitContact::Tangent,
+                    ..
+                } = *h
+                {
+                    let ts =
+                        scx_ssi::analytic::seam_crossings((ball, post), c, *interval, t, reach);
+                    rim_crossings.extend(ts.map(|ts| (t, ts)));
+                }
+            }
+        }
+    }
     // PF3410: a circle edge of a cone or cylinder touching the other across the crescent the
     // pair is one touch over meets it where it meets their generator ([`crate::crescent`]).
     let mut crescent_touches: Vec<(f64, CurveSurfaceHit)> = Vec::new();
@@ -5439,6 +5526,10 @@ fn on_face(
     let hits: Vec<CurveSurfaceHit> = hits
         .into_iter()
         .flat_map(|h| match h {
+            CurveSurfaceHit::Point {
+                contact: HitContact::Tangent,
+                ..
+            } if clear => vec![],
             CurveSurfaceHit::Point {
                 t,
                 contact: HitContact::Tangent,
@@ -5521,8 +5612,8 @@ fn on_face(
                 // A hit on a read face is only located by the reading: a crossing is refined
                 // onto the net by the certified curve-net solve from the reading's `t` and the
                 // net's foot there (PF2242 ruling: hits left on the read cylinder lay up to
-                // its bound off the net, and the loops built on them crossed); one proved
-                // within roundings of an end of the edge is at that end. A hit at an end of
+                // its bound off the net, and the loops built on them crossed); one past an end
+                // of the edge is at that end where the end is proved within the reach (PF10049). A hit at an end of
                 // the edge (the vertex, on the read face within its gap, places it) and a
                 // tangent hit (no crossing to prove) keep their point; their uv is the net's
                 // foot. The route is the hit's kind, decided before any solve; an unproved
@@ -5545,7 +5636,12 @@ fn on_face(
                             && t != interval.max()
                         {
                             budget.charge(1)?;
-                            let x = scx_surface::net_crossing(curve, *interval, net, t, foot)
+                            let x = scx_surface::net_crossing(curve, *interval, net, t, foot, reach)
+                                // one at an end is the vertex there: only within the reach
+                                .filter(|x| {
+                                    (interval.min() < x.t && x.t < interval.max())
+                                        || x.bound <= reach
+                                })
                                 .ok_or(BooleanError::Unsupported(BooleanUnsupported::Nurbs {
                                     operand,
                                     at: Entity::Face(f),
@@ -5660,6 +5756,8 @@ fn on_face(
                 // the axes, dropped).
                 // PF6253: a seam through the face beside its rim, apart from the wall that rim
                 // bounds, is on neither the rim nor a vertex of it.
+                // PF9974: but where that rim is a seam that crosses this one's wall at the same place, the
+                // two and the section meet in it, and the point is on both.
                 // PF7022: but where both walls end in a chamfer there, the two chamfers' own edges cross
                 // the curve the lens closes on, and may cross it at one place by both corners.
                 let past_both = touched.apart().meets_past_both(side, ed, fc);
@@ -5672,6 +5770,7 @@ fn on_face(
                             let rim = ops.of(fside).edge(x.0);
                             let walls = rim.iter().flat_map(|r| r.fins()).map(|fin| fin.face);
                             !touched.apart().edge(side, e, walls)
+                                || (touched.apart()).cross_at_one(ops, side, [e, x.0], point, x.3)
                         });
                         list.is_empty()
                     }

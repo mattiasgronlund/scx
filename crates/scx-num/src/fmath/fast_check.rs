@@ -1,5 +1,5 @@
 // Written for solidcorex. Apache-2.0.
-//! The check that keeps each Ziv fast path (`cos`, `acos`, `cbrt`) from changing a result:
+//! The check that keeps each Ziv fast path from changing a result:
 //! the function against its double-double path alone, bit for bit, on seeded random
 //! inputs dense at the hard places, and on published hard cases when given.
 //!
@@ -10,7 +10,7 @@
 //! float per line, which are then run too.
 
 use super::dd;
-use crate::hash::Rng;
+use scx_base::hash::Rng;
 
 /// Counts for one function: inputs, how many the fast path's test accepted, and the
 /// largest `|fast - dd| / |dd|` seen between the two unrounded values.

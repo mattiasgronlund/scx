@@ -140,7 +140,7 @@ fn a_blend_with_no_budget_left_for_its_lines_is_out_of_budget() {
     let opts = BlendOptions::default();
     let mut plain = PlainCx::new();
     let cx = &mut plain.cx(&doc);
-    let blended = blend_placed(&body, &[ask], &opts, cx).unwrap();
+    let blended = blend_placed(&body, &[ask], &opts, crate::plan::Earlier::default(), cx).unwrap();
     let cuts = [line([-10.0, 8.0], [10.0, 8.0])];
     let short = drawn_back(blended, top, (&cuts, true), &mut Budget::new(3), cx).unwrap_err();
     assert_eq!(short.kind(), ErrorKind::Exhausted, "{short}");
@@ -171,7 +171,14 @@ fn what_the_blend_said_is_still_said_with_the_lines_drawn_back() {
     };
     let mut plain = PlainCx::new();
     let cx = &mut plain.cx(&doc);
-    let mut blended = blend_placed(&body, &[ask], &BlendOptions::default(), cx).unwrap();
+    let mut blended = blend_placed(
+        &body,
+        &[ask],
+        &BlendOptions::default(),
+        crate::plan::Earlier::default(),
+        cx,
+    )
+    .unwrap();
     assert!(blended.done.body.edge(foot).is_none());
     // the side x = 10 of the top
     let side = blended
@@ -205,4 +212,28 @@ fn what_the_blend_said_is_still_said_with_the_lines_drawn_back() {
     for e in pieces.iter().copied().chain([foot]) {
         assert!(said.contains(&on(e)), "{said:?}");
     }
+}
+
+/// A curve that cannot be drawn again, one that ends in the middle of the floor, is a refusal: the blend
+/// is not returned without it.
+#[test]
+fn a_line_that_does_not_go_back_refuses_the_blend() {
+    let doc = Document::default();
+    let (body, top) = plate();
+    let ask = BlendAsk {
+        edges: vec![foot(&body)],
+        size: Size::Radius(mm(1.0)),
+        section: Section::Circle,
+    };
+    let mut plain = PlainCx::new();
+    let cx = &mut plain.cx(&doc);
+    let opts = BlendOptions::default();
+    let blended = blend_placed(&body, &[ask], &opts, crate::plan::Earlier::default(), cx).unwrap();
+    let cuts = [line([-10.0, 8.0], [0.0, 8.0])];
+    let mut budget = Budget::new(1_000_000);
+    let kept = drawn_back(blended, top, (&cuts, true), &mut budget, cx).unwrap_err();
+    assert!(
+        matches!(kept, crate::InsertError::SplitBack { face, .. } if face == top),
+        "{kept:?}"
+    );
 }

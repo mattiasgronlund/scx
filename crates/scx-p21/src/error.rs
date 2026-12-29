@@ -571,6 +571,9 @@ pub enum NoPart42Form {
     AxisInParameterSpace,
     /// A surface curve or a 3D offset curve, in a 2D parameter space.
     SpaceCurveInParameterSpace,
+    /// Associated geometry that was only named when it was read
+    /// ([`Associated::Unread`](crate::part42::geom::Associated::Unread)).
+    UnreadGeometry,
 }
 
 impl NoPart42Form {
@@ -582,6 +585,7 @@ impl NoPart42Form {
             Self::MixedUnitVector => "mixed_unit_vector",
             Self::AxisInParameterSpace => "axis_in_parameter_space",
             Self::SpaceCurveInParameterSpace => "space_curve_in_parameter_space",
+            Self::UnreadGeometry => "unread_geometry",
         }
     }
 }
@@ -601,6 +605,7 @@ impl fmt::Display for NoPart42Form {
             Self::SpaceCurveInParameterSpace => {
                 "a surface curve or 3D offset curve in a parameter space has no ISO 10303-42 form"
             }
+            Self::UnreadGeometry => "geometry that was only named when it was read",
         })
     }
 }
@@ -784,6 +789,12 @@ pub enum InvalidValue {
     SolidDirection,
     /// An area turned about an axis that is not in its plane.
     SolidAxis,
+    /// A `SWEPT_DISK_SOLID` whose inner radius is not below its radius.
+    SolidRing,
+    /// A `SWEPT_DISK_SOLID` whose `start_param` is not below its `end_param`.
+    SolidSpan,
+    /// A `REPARAMETRISED_COMPOSITE_CURVE_SEGMENT` whose `param_length` is not above zero.
+    SegmentLength,
 }
 
 impl InvalidValue {
@@ -825,6 +836,9 @@ impl InvalidValue {
             Self::SolidBoundary => "solid_boundary",
             Self::SolidDirection => "solid_direction",
             Self::SolidAxis => "solid_axis",
+            Self::SolidRing => "solid_ring",
+            Self::SolidSpan => "solid_span",
+            Self::SegmentLength => "segment_length",
         }
     }
 }
@@ -879,6 +893,11 @@ impl fmt::Display for InvalidValue {
             }
             Self::SolidDirection => "an area extruded along its own plane",
             Self::SolidAxis => "an area turned about an axis that is not in its plane",
+            Self::SolidRing => "a swept disc whose inner radius is not below its radius",
+            Self::SolidSpan => "a disc swept from a parameter that is not below the one it ends at",
+            Self::SegmentLength => {
+                "a curve segment whose length in the parameter is not above zero"
+            }
         })
     }
 }
@@ -1045,6 +1064,7 @@ mod tests {
             Unwritable::Geometry(NoPart42Form::MixedUnitVector),
             Unwritable::Geometry(NoPart42Form::AxisInParameterSpace),
             Unwritable::Geometry(NoPart42Form::SpaceCurveInParameterSpace),
+            Unwritable::Geometry(NoPart42Form::UnreadGeometry),
         ];
         let entity = [
             EntityCause::Missing,
@@ -1097,6 +1117,9 @@ mod tests {
             EntityCause::Invalid(InvalidValue::SolidBoundary),
             EntityCause::Invalid(InvalidValue::SolidDirection),
             EntityCause::Invalid(InvalidValue::SolidAxis),
+            EntityCause::Invalid(InvalidValue::SolidRing),
+            EntityCause::Invalid(InvalidValue::SolidSpan),
+            EntityCause::Invalid(InvalidValue::SegmentLength),
         ];
         let errors: Vec<P21Error> = limits
             .into_iter()

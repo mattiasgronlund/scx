@@ -32,6 +32,7 @@
 use core::f64::consts::TAU;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use scx_brep::op::{
@@ -69,7 +70,7 @@ use scx_surface::{
 };
 
 use crate::cells::{self, Labels, Membership, Partner, Rule, pick};
-use crate::classify::{Class, Classes, Joins, material_back};
+use crate::classify::{Class, Classes, Joins, material_back, step};
 use crate::contact::size_of;
 use crate::error::{BooleanDefect, BooleanError, BooleanRefusal, BooleanUnsupported};
 use crate::faceface::{FaceFace, flat_within, one_run, poles};
@@ -80,6 +81,7 @@ use crate::own_crossing::OwnCrossings;
 use crate::pinch;
 use crate::standing;
 
+mod bystander;
 mod caps;
 mod crumb;
 mod cusp;
@@ -102,7 +104,7 @@ const PARALLEL: f64 = 0.5;
 /// lamina, the one kind both its sides are (solid for a wall, void for a lamina). A wall
 /// or lamina is kept facing as its operand face did: `back` is that face's material side.
 #[derive(Debug, Clone, Copy)]
-struct Kept {
+pub(crate) struct Kept {
     side: Side,
     of: FaceId,
     back: bool,
@@ -134,6 +136,9 @@ pub(crate) struct Built {
     /// Each face of `body` that is a piece of one operand face alone, with that face: every
     /// kept face but a merge's survivor (research 101).
     pub(crate) origins: BTreeMap<FaceId, (Side, FaceId)>,
+    /// The faces of `body` of the solids that took no part ([`bystander`], row `PF9998`), where
+    /// another did.
+    pub(crate) bystanders: BTreeSet<FaceId>,
 }
 
 /// The kept piece of `side`'s face `of` that loses the tangent contact `e`, if one does:
@@ -409,16 +414,14 @@ pub(crate) fn build(
 /// keep ([`Classes::apart`]) read as one place, a strip ([`Classes::strips`], each piece
 /// [`Class::On`] the other with the materials on one side); `None` where there is none.
 ///
-/// Each strip takes its witness's class, so the selection keeps both only where one piece
-/// is out of the other operand and the other in it, and the operation keeps the first's
-/// outside and the second's inside (`a - b` where `a`'s strip stands over `b`'s): then the
-/// two bound, between them, a lump of the first operand that their edges close, every point
-/// of it within the zone of both planes (each strip's vertices lie within the intersection
-/// tolerance of the other's plane). Kept, the pieces meet their neighbours four to an edge;
-/// as a strip it is gone with its record ([`crate::removed::strip_copies`]), as any lump
-/// thinner than the zone (12-12). In every other selection one piece or none is kept and
-/// the witnesses' classes stand.
-fn kept_apart(
+/// Each strip has the class of its side of the other ([`crate::plane_strip`]), so a Boolean keeps
+/// both only where one piece is out of the other operand and the other in it, and the operation
+/// keeps the first's outside and the second's inside (`a - b` where `a`'s strip stands over
+/// `b`'s): then the two bound, between them, a lump of the first operand that their edges close,
+/// as thick as [`Classes::strip_gaps`] says at most. That is the coincidence the strip was read
+/// in, past the zone where a face's own accuracy widens it. Kept, the pieces meet their neighbours
+/// four to an edge; as a strip it is gone with its record ([`crate::removed::strip_copies`]).
+pub(crate) fn kept_apart(
     ops: Operands<'_>,
     cls: &Classes,
     rule: &Rule<'_>,
@@ -426,29 +429,214 @@ fn kept_apart(
 ) -> Result<Option<Classes>, BooleanError> {
     let defect = || BooleanError::Defect(BooleanDefect::Build);
     let mut out: Option<Classes> = None;
-    for &([pa, pb], i) in &cls.apart {
-        let mut kept = true;
+    for apart in &cls.apart {
+        let [pa, pb] = apart.pieces;
+        let mut read = 0;
         for p in [pa, pb] {
             let &(side, of) = cls.owner.get(&p).ok_or_else(defect)?;
             let c = cls.class.get(&p).copied().ok_or_else(defect)?;
             let back = material_back(ops.of(side), of)?;
-            kept &= labels
+            let picked = labels
                 .sides(ops, side, of, c, back)?
-                .and_then(|sides| pick(rule, sides, back))
-                .is_some();
+                .and_then(|sides| pick(rule, sides, back));
+            read += usize::from(picked.is_some());
         }
-        if !kept {
+        if read < 2 {
             continue;
         }
         let settled = out.get_or_insert_with(|| cls.clone());
-        if !settled.strips.contains(&[pa, pb]) {
-            settled.strips.push([pa, pb]);
+        // (a pair is read once, as one place or as two, so it is not in the list)
+        settled.strips.push([pa, pb]);
+        settled.strip_edges.extend(&apart.lying);
+        // one place loses the lump on either side of the crossing
+        if apart.contrary.is_some() {
+            settled.crossed.insert([pa, pb]);
         }
-        settled.strip_edges.insert(i);
         for [p, q] in [[pa, pb], [pb, pa]] {
             settled.class.insert(p, Class::On { same: true });
             let &(_, g) = cls.owner.get(&q).ok_or_else(defect)?;
             settled.hosts.insert(p, g);
+        }
+    }
+    Ok(out)
+}
+
+/// A strip of two planes ([`Classes::strips`], [`Classes::apart`]) whose far edge lies on a third
+/// face as well, one of the operand whose wall the strip runs along: that operand is there not
+/// established to be thicker than the coincidence past the edge (PF11324). The edge was read as on
+/// both walls, and the
+/// operand's thin end between them is gone from the draft.
+pub(crate) struct ThirdWall {
+    /// The strip's faces, `a`'s then `b`'s, named in the refusal.
+    faces: [FaceId; 2],
+    /// The strip's two pieces.
+    strip: [FaceId; 2],
+    /// The pieces at the edge, one reading for all the third faces there.
+    at: Rc<AtEdge>,
+    /// The third face's piece there.
+    piece: FaceId,
+    /// Whether the strip's piece is proved under the resolution off the strip's wall, and the two walls
+    /// are the resolution or more apart at the edge.
+    narrowed: bool,
+}
+
+/// Every piece at an edge, once and in order, with the normal of one that is a plane's.
+type AtEdge = BTreeMap<FaceId, Option<Vec3>>;
+
+impl ThirdWall {
+    /// `n` of this one at an edge of the pieces `at`.
+    #[cfg(test)]
+    pub(crate) fn fan(&self, n: usize, at: &[FaceId]) -> Vec<Self> {
+        let at: Rc<AtEdge> = Rc::new(at.iter().map(|&f| (f, None)).collect());
+        let one = || Self {
+            faces: self.faces,
+            strip: self.strip,
+            at: Rc::clone(&at),
+            piece: self.piece,
+            narrowed: self.narrowed,
+        };
+        (0..n).map(|_| one()).collect()
+    }
+
+    /// Whether the pieces `kept`, those of them `at` the edge, would show the operand's end thinner than
+    /// it may be: two planes alone that leave the edge one way, with no order between them
+    /// ([`pinch::TIED`]); or, where the end is cut away with both pieces of the strip, the solids either side nearer than the
+    /// resolution where the gap it leaves is not.
+    fn pinches(&self, at: &[FaceId], kept: &BTreeMap<FaceId, Kept>) -> bool {
+        // The way out of the material, of a plane that bounds it on one side.
+        let out = |f: &FaceId| {
+            let k = kept.get(f).filter(|k| k.both.is_none())?;
+            let n = (*self.at.get(f)?)?;
+            Some(if k.back { n } else { -n })
+        };
+        if let [f, g] = at
+            && let (Some(f), Some(g)) = (out(f), out(g))
+            && f.dot(g) < 0.0
+            && f.cross(g).length() <= pinch::TIED
+        {
+            return true;
+        }
+        self.narrowed
+            && kept.contains_key(&self.piece)
+            && !self.strip.iter().any(|f| kept.contains_key(f))
+    }
+}
+
+/// The first of `walls` that the pieces `kept` would pinch ([`ThirdWall::pinches`]): the pieces at an
+/// edge are read once for all the third faces there, which stand next to each other in the list.
+pub(crate) fn pinched<'w>(
+    walls: &'w [ThirdWall],
+    kept: &BTreeMap<FaceId, Kept>,
+    budget: &mut Budget,
+    stop: &Stop,
+) -> Result<Option<&'w ThirdWall>, BooleanError> {
+    let mut read: Option<&Rc<AtEdge>> = None;
+    let mut at = Vec::with_capacity(3);
+    for wall in walls {
+        step(budget, stop)?;
+        if !read.is_some_and(|r| Rc::ptr_eq(r, &wall.at)) {
+            read = Some(&wall.at);
+            at.clear();
+            for f in wall.at.keys() {
+                step(budget, stop)?;
+                if kept.contains_key(f) {
+                    at.push(*f);
+                    // three say as much as more
+                    if at.len() == 3 {
+                        break;
+                    }
+                }
+            }
+        }
+        if wall.pinches(&at, kept) {
+            return Ok(Some(wall));
+        }
+    }
+    Ok(None)
+}
+
+/// Each [`ThirdWall`] of the strips of two planes, read before the selection removes a piece.
+///
+/// perf: per strip, its outline twice (its height off the wall where a third face is found) and its
+/// edges' faces; a foot at each end of an edge a third face is at. Each is paid for before it is read.
+pub(crate) fn third_walls(
+    ops: Operands<'_>,
+    m: &Imprint,
+    cls: &Classes,
+    budget: &mut Budget,
+    stop: &Stop,
+) -> Result<Vec<ThirdWall>, BooleanError> {
+    let zone = ops.a.resolution().zone().mm();
+    let mut out = Vec::new();
+    // A pair of two places whose pieces a cut keeps as one is in both lists.
+    let mut pairs = BTreeSet::new();
+    for strip in (cls.strips.iter().copied()).chain(cls.apart.iter().map(|a| a.pieces)) {
+        step(budget, stop)?;
+        pairs.insert(strip);
+    }
+    for strip in pairs {
+        let [Some(&(_, ga)), Some(&(_, gb))] = strip.map(|p| cls.owner.get(&p)) else {
+            return Err(BooleanError::Defect(BooleanDefect::Build));
+        };
+        for (p, side, g) in [(strip[0], Side::B, gb), (strip[1], Side::A, ga)] {
+            let (Some(piece), Some(wall)) = (m.draft.face(p), ops.of(side).face(g)) else {
+                return Err(BooleanError::Defect(BooleanDefect::Build));
+            };
+            let (Surface::Plane(_), Surface::Plane(w)) = (piece.surface(), wall.surface()) else {
+                continue;
+            };
+            let mut under = None;
+            for u in piece.uses() {
+                step(budget, stop)?;
+                let (Some(e), Some(s), Some(z)) = (u.edge(), u.start(), u.end()) else {
+                    continue;
+                };
+                let mut at = AtEdge::new();
+                for x in e.fins() {
+                    step(budget, stop)?;
+                    at.entry(x.face).or_insert_with(|| {
+                        match m.draft.face(x.face).map(scx_brep::Face::surface) {
+                            Some(Surface::Plane(t)) => Some(t.frame().z().as_vec()),
+                            _ => None,
+                        }
+                    });
+                }
+                let at = Rc::new(at);
+                for &f in at.keys() {
+                    step(budget, stop)?;
+                    let Some(&(on, h)) = cls.owner.get(&f) else {
+                        continue;
+                    };
+                    if on != side || h == g || strip.contains(&f) {
+                        continue;
+                    }
+                    let Some(third) = ops.of(side).face(h) else {
+                        continue;
+                    };
+                    let under = if let Some(known) = under {
+                        known
+                    } else {
+                        for _ in piece.uses() {
+                            step(budget, stop)?;
+                        }
+                        let read = crate::guard::piece_within_plane(wall.surface(), piece, zone);
+                        *under.insert(read.is_some())
+                    };
+                    let mut apart = 0.0_f64;
+                    for x in [s.point(), z.point()] {
+                        let (_, _, off) = crate::geom::surface_foot(third, side, x, budget, stop)?;
+                        let height = (x - w.frame().origin()).dot(w.frame().z().as_vec()).abs();
+                        apart = apart.max(height + off);
+                    }
+                    out.push(ThirdWall {
+                        faces: [ga, gb],
+                        strip,
+                        at: Rc::clone(&at),
+                        piece: f,
+                        narrowed: under && apart >= zone,
+                    });
+                }
+            }
         }
     }
     Ok(out)
@@ -718,6 +906,80 @@ impl Place {
                     .any(|b| b.min_distance(&at) <= reach)
             }),
         }
+    }
+}
+
+/// What the records and warnings above a strip's lump say already, each read once (PF9846): the
+/// pieces a record names, with its pair of faces, and the removals said of each entity.
+///
+/// A record covers what goes with the dropped copy of a strip where it is on the strip's pair and
+/// names that piece, and so is of all it held. One at one place of the pair ([`Place::Ball`]: a
+/// weld's, a dip's) or on other pieces of it is of another lump.
+///
+/// Each entry and each question is charged, and the stop asked, before it is read.
+#[derive(Debug, Default)]
+pub(crate) struct Told {
+    pieces: BTreeSet<([FaceId; 2], FaceId)>,
+    removals: BTreeSet<(Entity, Removal)>,
+}
+
+impl Told {
+    pub(crate) fn read(
+        recorded: &[([FaceId; 2], Place)],
+        warnings: &[Warning],
+        budget: &mut Budget,
+        stop: &Stop,
+    ) -> Result<Self, BooleanError> {
+        let mut told = Self::default();
+        for (pair, place) in recorded {
+            step(budget, stop)?;
+            let Place::Pieces(named) = place else {
+                continue;
+            };
+            for &p in named {
+                step(budget, stop)?;
+                told.pieces.insert((*pair, p));
+            }
+        }
+        for w in warnings {
+            step(budget, stop)?;
+            if let WarningKind::FeatureRemoved { how } = w.kind {
+                told.removals.insert((w.entity, how));
+            }
+        }
+        Ok(told)
+    }
+
+    /// Whether a record on the pair `faces` names the dropped piece `goes`.
+    pub(crate) fn covers(
+        &self,
+        faces: [FaceId; 2],
+        goes: FaceId,
+        budget: &mut Budget,
+        stop: &Stop,
+    ) -> Result<bool, BooleanError> {
+        step(budget, stop)?;
+        Ok(self.pieces.contains(&(faces, goes)))
+    }
+
+    /// Says after `warnings` that `piece` went, `how`, unless that is said already.
+    pub(crate) fn say(
+        &mut self,
+        warnings: &mut Vec<Warning>,
+        piece: FaceId,
+        how: Removal,
+        budget: &mut Budget,
+        stop: &Stop,
+    ) -> Result<(), BooleanError> {
+        step(budget, stop)?;
+        let entity = Entity::Face(piece);
+        if self.removals.insert((entity, how)) {
+            warnings.push(Warning {
+                entity,
+                kind: WarningKind::FeatureRemoved { how },
+            });
+        }
+        Ok(())
     }
 }
 
@@ -1016,6 +1278,35 @@ fn selected(
     }
     let order = cls.owner.iter().filter(|(f, _)| !lone(f));
     let lone_last = cls.owner.iter().filter(|(f, _)| lone(f));
+    // PF11324: each flat strip's film, for either of its pieces with the face across: both lie on
+    // the film's two sides, so where either is within a bound of the other's plane the whole film
+    // is between two planes that far apart. A wedge 1e-5 across at its open end stands so far off
+    // the wall and less off its own leaning side, and is thinner than the resolution.
+    // perf: two corner reads per strip of two planes.
+    let mut flat_films: BTreeMap<FaceId, (FaceId, f64)> = BTreeMap::new();
+    for &[pa, pb] in &cls.strips {
+        let [Some(&(_, ga)), Some(&(_, gb))] = [pa, pb].map(|p| cls.owner.get(&p)) else {
+            return Err(defect());
+        };
+        let (Some(sa), Some(sb)) = (ops.a.face(ga), ops.b.face(gb)) else {
+            return Err(defect());
+        };
+        let zone = ops.a.resolution().zone().mm();
+        let bound = [(pa, sb.surface()), (pb, sa.surface())]
+            .into_iter()
+            .filter_map(|(p, to)| {
+                let piece = m.draft.face(p)?;
+                matches!(piece.surface(), Surface::Plane(_))
+                    .then(|| crate::guard::piece_within_plane(to, piece, zone))?
+            })
+            .reduce(f64::min);
+        if let (Some(bound), Surface::Plane(_), Surface::Plane(_)) =
+            (bound, sa.surface(), sb.surface())
+        {
+            flat_films.insert(pa, (gb, bound));
+            flat_films.insert(pb, (ga, bound));
+        }
+    }
     // PF2784: each piece on a face of the other side (a coincident pair's) the selection
     // drops, read before it goes.
     let mut dropped: Vec<crate::guard::Dropped> = Vec::new();
@@ -1033,6 +1324,7 @@ fn selected(
             }
         }
     }
+    let third_walls = third_walls(ops, &m, cls, budget, stop)?;
     // Each draft face's edges, read before the selection removes any (the crevice roof
     // below reads the walls it dropped).
     let face_edges: BTreeMap<FaceId, Vec<EdgeId>> = if unites && !ff.opened.is_empty() {
@@ -1071,18 +1363,9 @@ fn selected(
     // PF3958: the copy of each strip that stands for it, where the cells beside it differ in
     // kind: the one whose face goes on past the strip, of either operand
     // ([`crate::removed::strip_copies`]).
-    let strip_copies = crate::removed::strip_copies(
-        ops,
-        &m.draft,
-        (&cls.strips, &cls.strip_gaps),
-        &cls.owner,
-        &cls.class,
-        &m.pieces,
-        rule,
-        labels,
-        budget,
-        stop,
-    )?;
+    let strip_copies =
+        crate::removed::strip_copies(ops, &m.draft, cls, &m.pieces, rule, labels, budget, stop)?;
+    let contrary = crate::removed::contrary_parts(ops, &m.draft, cls, rule, labels, budget, stop)?;
     // `b`'s pieces standing for a strip, each with `a`'s piece and whether `b`'s normal is with
     // `a`'s; `a`'s pieces they stand for go as `b`'s copy of a coincident pair does.
     // PF5236: likewise `b`'s copy of a parted pair where it, not `a`'s, bounds the exact
@@ -1253,6 +1536,10 @@ fn selected(
                             off.insert(g, bound);
                             continue;
                         }
+                        if let Some(&(_, bound)) = (flat_films.get(&f)).filter(|b| b.0 == g) {
+                            off.insert(g, bound);
+                            continue;
+                        }
                         // perf: one more corner read, for a flat piece across a cylinder.
                         if let Some(bound) =
                             crate::guard::flat_within_wall(face.surface(), piece, zone)
@@ -1331,6 +1618,11 @@ fn selected(
             }
             m.draft.remove_face(f);
         }
+    }
+    if let Some(wall) = pinched(&third_walls, &kept, budget, stop)? {
+        return Err(BooleanError::Refused(
+            BooleanRefusal::ThinnerThanResolution { faces: wall.faces },
+        ));
     }
     if unites {
         for (pair, f, side, area) in crevice_roof(
@@ -1870,42 +2162,59 @@ fn selected(
         }
     }
     // PF3958 (the 12-12 sub-resolution rule): each strip's lump goes, a solid one left out
-    // and a void one filled ([`crate::removed::strip_copies`]). Where no reading above named
-    // a dropped copy (a dent's, PF3875, a tangent strip's, PF3006) or recorded the same pair
-    // of faces, the dropped copies are named and the result records the lumps of each pair of
-    // faces once, their areas summed, the volume bounded as a film's (PF7598), as thick as the
-    // strips' own gap where that is past the zone (PF6749). A removal named on another piece of
-    // either face (a corner's sliver, PF3279) does not stand for the lump.
+    // and a void one filled ([`crate::removed::strip_copies`]). But for a lump a record above
+    // covers ([`Told`]: a film's, a dent's, PF3875), the dropped copies are named and the
+    // result records the lumps of each pair of faces once, their areas summed, the volume
+    // bounded as a film's (PF7598), as thick as the strips' own gap where that is past the zone
+    // (PF6749). A removal named on another piece of either face (a corner's sliver, PF3279), or
+    // in one place of the pair, does not stand for the lump.
     let mut lumps: BTreeMap<([FaceId; 2], Removal), Lumps> = BTreeMap::new();
+    // So does the part of a strip of two places that stands the other way round (PF11324).
+    let mut told = if strip_copies.is_empty() && contrary.is_empty() {
+        Told::default()
+    } else {
+        Told::read(&recorded, &warnings, budget, stop)?
+    };
     for copy in &strip_copies {
-        let Some(how) = copy.how else {
-            continue;
-        };
         let [pa, pb] = copy.pieces;
         let (stands, goes) = if copy.b_stands { (pb, pa) } else { (pa, pb) };
         if !kept.contains_key(&stands) || kept.contains_key(&goes) {
             continue;
         }
-        let lump = lumps
-            .entry((copy.faces, how))
-            .or_insert(([0.0; 2], zone, Vec::new()));
-        for (sum, area) in lump.0.iter_mut().zip(copy.areas) {
+        // Read before any lump is noted: a pair may lose one lump and have another filled, where
+        // its planes cross inside a strip (PF9846), and each has a record.
+        if said.contains(&copy.faces) || told.covers(copy.faces, goes, budget, stop)? {
+            continue;
+        }
+        for how in copy.how.into_iter().flatten() {
+            let lump = lumps
+                .entry((copy.faces, how))
+                .or_insert(([0.0; 2], zone, Vec::new()));
+            for (sum, area) in lump.0.iter_mut().zip(copy.areas) {
+                *sum += area;
+            }
+            lump.1 = lump.1.max(copy.gap);
+            lump.2.push(goes);
+        }
+    }
+    for part in &contrary {
+        step(budget, stop)?;
+        let Some((goes, how)) = part.lost(|p| kept.contains_key(&p)) else {
+            continue;
+        };
+        if said.contains(&part.faces) || told.covers(part.faces, goes, budget, stop)? {
+            continue;
+        }
+        let lump = (lumps.entry((part.faces, how))).or_insert(([0.0; 2], zone, Vec::new()));
+        for (sum, area) in lump.0.iter_mut().zip(part.areas) {
             *sum += area;
         }
-        lump.1 = lump.1.max(copy.gap);
         lump.2.push(goes);
     }
     for ((faces, how), (areas, depth, goes)) in lumps {
-        let named = goes
-            .iter()
-            .any(|p| warnings.iter().any(|w| w.entity == Entity::Face(*p)));
-        if named || recorded.iter().any(|(pair, _)| *pair == faces) {
-            continue;
+        for &p in &goes {
+            told.say(&mut warnings, p, how, budget, stop)?;
         }
-        warnings.extend(goes.iter().map(|&p| Warning {
-            entity: Entity::Face(p),
-            kind: WarningKind::FeatureRemoved { how },
-        }));
         recorded.push((faces, Place::Pieces(goes)));
         lump_volume(ops, faces, areas, depth).note(&mut m.draft, how, areas.iter().sum());
     }
@@ -2151,16 +2460,22 @@ fn selected(
         .filter(|(_, k)| !near.contains(&(k.side, k.of)))
         .map(|(&f, _)| f)
         .collect();
+    // PF9998: an operand's solid that the Boolean left as it was and did not touch keeps its
+    // records.
+    let bystanders = bystander::faces(ops, &m, (ff, cls), &kept, &absorbed);
     // PF4669: each kept NURBS face that is a plane, cone or sphere is written as it, as the
     // pin's merge copies every face through `CopyAndAddAnalytics` ([`crate::analytics`]).
     // Geometry promotion (PF6194): not where the caller disabled it; each face keeps its net.
     if promotes {
-        crate::analytics::add(&mut m.draft, doc, m.proofs, budget, stop)?;
+        let takes_part = |f| !bystanders.contains(&f);
+        crate::analytics::add(&mut m.draft, doc, m.proofs, takes_part, budget, stop)?;
     }
     // PF801: every stage has decided on the loops as written; the result's uses meeting at
     // a vertex that records an accuracy now end at one uv, as the pin trims each pcurve
     // to the vertex.
-    let faces: Vec<FaceId> = m.draft.faces().map(scx_brep::Face::id).collect();
+    let faces: Vec<FaceId> = (m.draft.faces().map(scx_brep::Face::id))
+        .filter(|f| !bystanders.contains(f))
+        .collect();
     for f in faces {
         m.draft.end_at_one_uv(f, &doc).map_err(|_| defect())?;
     }
@@ -2178,7 +2493,18 @@ fn selected(
     )?;
     m.record_reached(doc, &mut warnings);
     record_mouth_corners(ops, ff, &mut m, doc, budget, stop)?;
-    m.record_sampled();
+    // A debt is kept off a solid that takes no part, for one that does. Where none does, the
+    // result is what an operand was, and it is recorded there as ever.
+    let bystanders = if bystanders.len() == m.draft.faces().len() {
+        BTreeSet::new()
+    } else {
+        bystanders
+    };
+    let apart: BTreeSet<EdgeId> = (bystanders.iter().filter_map(|&f| m.draft.face(f)))
+        .flat_map(|f| f.record().loops.iter().flat_map(|l| &l.uses))
+        .map(|u| u.edge)
+        .collect();
+    m.record_sampled(&apart);
     // PF3270: a lump the build kept as faces of its own, proved thinner than the resolution,
     // is removed whole, named and recorded ([`crate::lump`]); a cellular build keeps its
     // regions.
@@ -2296,6 +2622,7 @@ fn selected(
         warnings,
         raised,
         origins,
+        bystanders,
     })
 }
 
@@ -2963,12 +3290,14 @@ fn net_over(
     // merge onto a net allows (`made_merge::net_cover`), and never more than a thousandth of the
     // zone: far from the origin that rounding passes the zone, and such a shift is a real one.
     let rounding = (192.0 * f64::EPSILON * ops.size()).min(1e-3 * tol);
+    let mut group: Option<BTreeSet<FaceId>> = None;
     for &(f, by) in &moved {
         let sizes = [rounding, tol];
+        let group = group.get_or_insert_with(|| faces.iter().copied().collect());
         // beside a shallow wall, or at a shallow line of two, even a rounding goes far
         if by > 0.0
-            && !(net_edges_stay(m, faces, f, &on, by, sizes, budget, stop)?
-                && net_corners_stay(m, faces, f, &on, by, sizes, budget)?)
+            && !(net_edges_stay(m, group, f, &on, by, sizes, budget, stop)?
+                && net_corners_stay(m, (faces, group), f, &on, by, sizes, budget)?)
         {
             return Ok(None);
         }
@@ -2987,12 +3316,12 @@ fn net_over(
 }
 
 /// Whether no edge of the face `f` moves past `tol` where `f` goes onto the flat net `on`, at most
-/// `by` away: [`edge_stays`] at every face beside `f` but those of the group `faces`, which go onto
+/// `by` away: [`edge_stays`] at every face beside `f` but those of the `group`, which go onto
 /// `on` too.
 #[allow(clippy::too_many_arguments)]
 fn net_edges_stay(
     m: &Imprint,
-    faces: &[FaceId],
+    group: &BTreeSet<FaceId>,
     f: FaceId,
     on: &Surface,
     by: f64,
@@ -3004,7 +3333,7 @@ fn net_edges_stay(
     for u in face.uses() {
         let edge = m.draft.edge(u.record().edge).ok_or_else(defect)?;
         for (x, fin) in edge.uses().zip(edge.fins()) {
-            if faces.contains(&fin.face) {
+            if group.contains(&fin.face) {
                 continue;
             }
             let x = x.ok_or_else(defect)?;
@@ -3029,7 +3358,7 @@ fn net_edges_stay(
 // perf: one scan of the draft's edges, then one box for each use at a vertex.
 fn net_corners_stay(
     m: &Imprint,
-    faces: &[FaceId],
+    (faces, group): (&[FaceId], &BTreeSet<FaceId>),
     f: FaceId,
     on: &Surface,
     by: f64,
@@ -3074,7 +3403,7 @@ fn net_corners_stay(
                 continue;
             };
             for (x, fin) in edge.uses().zip(edge.fins()) {
-                if faces.contains(&fin.face) {
+                if group.contains(&fin.face) {
                     continue;
                 }
                 let x = x.ok_or_else(defect)?;
@@ -3096,7 +3425,7 @@ fn net_corners_stay(
                     face: fin.face,
                     edge: edge.id(),
                     along,
-                    of_group: edge.fins().any(|x| faces.contains(&x.face)),
+                    of_group: edge.fins().any(|x| group.contains(&x.face)),
                 });
             }
         }
@@ -4566,11 +4895,13 @@ fn spliced(
             *edge = pole_use(&mut m.draft, &mut seen, *edge, *sense)?;
         }
     }
-    // A straight edge either writer finds off a plane survivor, one run along it within the
-    // coincidence as the contact stage matched it, is recorded with its gap and the loops
-    // are written again, as imprint's writer records it ([`crate::imprint::record_plane_run`],
-    // PF605/PF1179: a joined top whose edges lie a tie off the joined plane). Each edge is
-    // recorded once; past that the writer's refusal stands.
+    // An edge either writer finds off the survivor within the coincidence of the two is recorded
+    // with its proved distance and the loops are written again, as imprint's writer records it
+    // ([`crate::imprint::record_off`]): a joined top whose edges lie a tie off the joined plane
+    // (PF605/PF1179), or the far rim of a wall joined to one `1e-5` narrower, whose distance reads
+    // the last digit past the resolution unless its seam lies along the axes (PF10284). Each edge
+    // is recorded once; past that the writer's refusal stands.
+    // perf: one proved distance, only for an edge the writer refused.
     let operand = kept.get(&survivor).map_or(Side::A, |k| k.side).operand();
     let of = kept.get(&survivor).map_or(survivor, |k| k.of);
     // An edge with no exact pcurve on the survivor's surface (a section of two curved
@@ -4673,9 +5004,18 @@ fn spliced(
             break (got, fitted);
         };
         let (edge, miss) = (*edge, *miss);
-        let within = crate::imprint::met(ops, &m.draft, edge, operand, of);
+        let zone = doc.resolution().zone().mm();
         if recorded.contains(&edge)
-            || !crate::imprint::record_plane_run(&mut m.draft, edge, miss, &surface, within)?
+            || !crate::imprint::record_off(
+                ops,
+                &mut m.draft,
+                (edge, miss),
+                &surface,
+                (operand, of),
+                zone,
+                budget,
+                stop,
+            )?
         {
             break (got, fitted);
         }
@@ -5732,8 +6072,95 @@ pub(crate) fn lines_run_on(
     // On the kept line: its parameter at the far end of the other.
     let t =
         |p: Point3| (p - line.origin()).dot(line.direction()) / line.direction().length_squared();
-    let (s, e) = (t(l0.point(i0.min())), t(l1.point(i1.max())));
+    // Keep the surviving trim exactly. Projecting its own rounded
+    // point back onto a distant line can change the parameter at a
+    // cut shared with the next piece, so those pieces no longer run on.
+    let (s, e) = if keep_a {
+        (i0.min(), t(ends[3]))
+    } else {
+        (t(ends[0]), i1.max())
+    };
     Some((*line, Extent1d::new(s, e)?))
+}
+
+/// The line two pieces join on, its interval, and whether it is the first piece's. `pieces` are the
+/// one running into their vertex and the one out of it, `outer` the vertices at their other ends.
+///
+/// Where the faces are two planes that cross (`planes`), it is the line that stands nearer to both
+/// over the joined length, the kept edge's own (the first's if `first_kept`) at a tie; else the
+/// kept edge's own. The heights compared are rounded: they rank the two and bound nothing.
+///
+/// A line whose interval can't hold the other piece's end is no candidate ([`holds_end`]), however
+/// near the planes it runs: a line written from an origin `2^40` mm away has no parameter for an
+/// end between its roundings, and [`line_gap`] says nothing of a length lost along the line.
+pub(crate) fn joined_line(
+    pieces: [(&scx_curve::Line, Extent1d); 2],
+    outer: [Point3; 2],
+    first_kept: bool,
+    planes: Option<[(Point3, Vec3); 2]>,
+    reach: f64,
+) -> Option<(scx_curve::Line, Extent1d, bool)> {
+    let [a, b] = pieces;
+    let on = |first: bool| {
+        let (line, i) = lines_run_on(a, b, first, reach)?;
+        // The end projected is the other piece's outer one.
+        let holds = if first {
+            holds_end((&line, i.max()), (b.0, b.1.max()), outer[1], reach)
+        } else {
+            holds_end((&line, i.min()), (a.0, a.1.min()), outer[0], reach)
+        };
+        holds.then_some((line, i, first))
+    };
+    let own = on(first_kept);
+    let Some(planes) = planes else {
+        return own;
+    };
+    let off = |(line, i, _): &(scx_curve::Line, Extent1d, bool)| {
+        let ends = [line.point(i.min()), line.point(i.max())];
+        let heights = planes
+            .iter()
+            .flat_map(|&(o, n)| ends.map(|p| (p - o).dot(n).abs()));
+        heights.fold(0.0, f64::max)
+    };
+    match (own, on(!first_kept)) {
+        (Some(a), Some(b)) if off(&b) < off(&a) => Some(b),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Whether `line` at the parameter stored for an end is no farther from its vertex, `outer`, than
+/// `reach`, or than the piece the end is of, `own`, was there.
+///
+/// Asked twice, of the point as it is evaluated and of the exact one, each against the same reading
+/// of `own`: far from a line's origin the two part, and neither's old miss is leave for the other
+/// to grow. The exact misses are compared as sums of squares, without rounding.
+fn holds_end(
+    (line, t): (&scx_curve::Line, f64),
+    own: (&scx_curve::Line, f64),
+    outer: Point3,
+    reach: f64,
+) -> bool {
+    let evaluated = |(l, t): (&scx_curve::Line, f64)| l.point(t).distance(outer);
+    let miss = evaluated((line, t));
+    if !(miss <= reach || miss <= evaluated(own)) {
+        return false;
+    }
+    let exact = |(l, t): (&scx_curve::Line, f64)| {
+        let (o, d, t) = (l.origin(), l.direction(), Expansion::of(t));
+        let off = |o, d, p| Expansion::difference(o, p).add(&Expansion::of(d).mul(&t));
+        [
+            off(o.x, d.x, outer.x),
+            off(o.y, d.y, outer.y),
+            off(o.z, d.z, outer.z),
+        ]
+    };
+    let off = exact((line, t));
+    let [x, y, z] = off.each_ref().map(Expansion::enclosure);
+    if Vec3::new(x, y, z).norm().hi <= reach {
+        return true;
+    }
+    let square = |[x, y, z]: &[Expansion; 3]| x.mul(x).add(&y.mul(y)).add(&z.mul(z));
+    square(&off).sub(&square(&exact(own))).sign() <= 0
 }
 
 /// How far any point of `a` over `t` is from the line `b`, at most: farthest at an end. Zero where
@@ -5919,6 +6346,21 @@ pub(crate) fn same_sides(
     (!kept.is_empty() && kept == other).then_some(kept)
 }
 
+/// The faces of `sides` where they are two planes that cross, and so have one line in common: a
+/// point and the normal of each.
+fn planes_cross(m: &Imprint, sides: &[(FaceId, bool)]) -> Option<[(Point3, Vec3); 2]> {
+    let &[(a, _), (b, _)] = sides else {
+        return None;
+    };
+    let plane = |f| match m.draft.face(f)?.surface() {
+        Surface::Plane(p) => Some((p.frame().origin(), p.frame().z().as_vec())),
+        _ => None,
+    };
+    let [p, q] = [plane(a)?, plane(b)?];
+    p.1.cross(q.1).normalized()?;
+    Some([p, q])
+}
+
 /// How `e0` and `e1` become one at `v`, if they run on there.
 ///
 /// Which way an edge is stored says nothing about the solid: a section line runs along the
@@ -6026,9 +6468,28 @@ fn join_plan(ops: Operands<'_>, m: &Imprint, v: VertexId, e0: EdgeId, e1: EdgeId
         // plane, the other recorded its gap off it) and the distance between the lines, which
         // is in neither (row PF8402).
         let reach = ops.coincidence(recorded(first.accuracy()), recorded(second.accuracy()));
-        let (line, i) = lines_run_on((l0, *i0), (l1, *i1), runs_in, reach)?;
+        // Which edge keeps its name says nothing about which line is the better one: a short
+        // piece's carried on over the whole joined length is off by its slope times that length.
+        // Where the faces are two planes that cross, they have one line in common and both pieces
+        // are of it, so the line that stands nearer to both planes over the joined length is
+        // taken, whichever edge is kept (row PF11094); the kept edge's own at a tie, and wherever
+        // a face is curved ([`joined_line`]).
+        //
+        // perf: PF11094: a second reading of four points, two ends and four heights over a plane a
+        // join.
+        let outer = [
+            m.draft.vertex(ends[0])?.point(),
+            m.draft.vertex(ends[1])?.point(),
+        ];
+        let (line, i, first_kept) = joined_line(
+            [(l0, *i0), (l1, *i1)],
+            outer,
+            runs_in,
+            planes_cross(m, &fa),
+            reach,
+        )?;
         accuracy = joined_accuracy(first.accuracy(), second.accuracy());
-        let (gone, over) = if runs_in { (l1, i1) } else { (l0, i0) };
+        let (gone, over) = if first_kept { (l1, i1) } else { (l0, i0) };
         by = line_gap(gone, *over, &line);
         (Curve::Line(line), i)
     } else {

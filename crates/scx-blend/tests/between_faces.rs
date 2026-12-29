@@ -296,6 +296,43 @@ fn swapped_sides_give_the_same_body() {
     }
 }
 
+/// Two asks for one gap may each name the sides in their own order: a round's faces and its
+/// definition's supports are in the order of the ask it was made for.
+#[test]
+fn each_ask_may_name_the_sides_in_its_own_order() {
+    let (r, d, [front, back], added) = KNOWN[0];
+    let b = bosses(r, d, [30.0, 30.0]);
+    let sides = [walls(&b, [0.0, 0.0], r[0]), walls(&b, [d, 0.0], r[1])];
+    let swapped = [sides[1].clone(), sides[0].clone()];
+    for front_swapped in [false, true] {
+        let what = format!("front swapped: {front_swapped}");
+        let named = if front_swapped {
+            [&swapped, &sides]
+        } else {
+            [&sides, &swapped]
+        };
+        let mut asks = both(&sides, front, back);
+        for (ask, sides) in asks.iter_mut().zip(named) {
+            ask.sides = sides.clone();
+        }
+        let out = run(&b, &asks).unwrap();
+        full_clean(out.body(), &what);
+        assert!((vol(out.body()) - vol(&b) - added).abs() < 1e-6, "{what}");
+        assert_eq!(out.made.len(), 2, "{what}");
+        for m in &out.made {
+            let ask = &asks[m.ask()];
+            let MadeBlend::Rolled(rolled) = m.blend() else {
+                panic!("{what}: {:?}", m.blend());
+            };
+            for (i, support) in rolled.supports().iter().enumerate() {
+                assert!(ask.sides[i].contains(&m.between()[i]), "{what}: {m:?}");
+                let own = b.face(m.between()[i]).unwrap().surface();
+                assert_eq!(support.surface(), own, "{what}: {m:?}");
+            }
+        }
+    }
+}
+
 /// Turned to a skew position and moved far off, the same rounds are built.
 #[test]
 fn a_turned_and_far_moved_body_rounds_the_same() {
@@ -921,6 +958,57 @@ fn levels(b: &Brep, x: f64) -> Vec<f64> {
         .collect();
     out.sort_by(f64::total_cmp);
     out
+}
+
+/// Two bearing seats of unequal height, joined by their rounds, and a window cut down through the
+/// web and the plate (issue 704, `boss_bridge` of pull request 723). The web is thinnest at its
+/// waist: a window narrower than that is a hole, a wider one opens the rounds at their middles,
+/// and one wider still parts them. Square to the axes a round's edge stands
+/// `y - sqrt(r^2 - u^2)` off the axes' plane, `u` from the waist and `(x, y)` its ball's centre,
+/// so the window takes the lesser of that and its own half width.
+#[test]
+fn a_window_through_the_waist_is_a_hole_then_opens_the_rounds_then_parts_them() {
+    let (radii, d, r, low) = ([12.0, 10.0], 30.0, 9.0, 24.0);
+    let b = bosses(radii, d, [low, 28.0]);
+    let sides = [walls(&b, [0.0, 0.0], 12.0), walls(&b, [d, 0.0], 10.0)];
+    let made = run(&b, &[ask(sides, r)]).unwrap();
+    let joined = made.body();
+    full_clean(joined, "the rounds");
+    for m in &made.made {
+        tangent_to_both(joined, m, r, "the rounds");
+    }
+    let filled = low * section_area(radii, d, [r, r]);
+    close(vol(joined) - vol(&b), filled, 1e-10, "the rounds");
+    let [x, y] = centre(radii, d, r);
+    let (waist, t) = (y - r, 1.44);
+    // how far the rounds' edges stand further out at the window's ends than at the waist
+    let rise = r - (r * r - t * t).sqrt();
+    for (reach, more) in [
+        // four walls of a hole
+        (-0.5, 4),
+        // the window's four walls, the rounds in two pieces each and the lower top in two
+        (0.5, 7),
+        // the same with nothing left of the web between the window's ends
+        (1.5, 7),
+    ] {
+        let what = format!("reach {reach}");
+        let s = waist + reach * rise;
+        let window = block([x - t, -s, -11.0], [x + t, s, 29.0]);
+        let done = cut(joined, &window);
+        full_clean(&done, &what);
+        assert_eq!(shells(&done), 1, "{what}");
+        // up to `q` from the waist the window is wider than the web
+        let q = if reach < 0.0 {
+            0.0
+        } else {
+            (r * r - (y - s) * (y - s)).max(0.0).sqrt().min(t)
+        };
+        let under_arc = (q * (r * r - q * q).sqrt() + r * r * fmath::asin(q / r)) / 2.0;
+        let web = 4.0 * (q * y - under_arc + (t - q) * s);
+        let removed = 10.0 * 4.0 * t * s + low * web;
+        close(vol(joined) - vol(&done), removed, 1e-9, &what);
+        assert_eq!(faces(&done), faces(joined) + more, "{what}");
+    }
 }
 
 /// No plate (issue 610, "Without a plate"): the rounds run over the heights both walls have,

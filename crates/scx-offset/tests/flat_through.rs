@@ -403,9 +403,8 @@ fn a_lone_blocks_top_edited_past_its_bottom_is_no_solid() {
     }
 }
 
-/// The search for a notch's end, the sweep or the replacement after it and the
-/// check at the end are on one budget: no limit under the work reported builds
-/// (review 1340O). The first two floors are swept past the bore, the others
+/// The sweep or the replacement after it and the check at the end are on one
+/// budget: no limit under the work reported builds (review 1340O). The first two floors are swept past the bore, the others
 /// replaced.
 #[test]
 fn no_offset_reports_more_work_than_its_limit() {
@@ -447,16 +446,25 @@ fn no_offset_reports_more_work_than_its_limit() {
         }
     }
     // The work, and how much more than that the least limit is: the check at the
-    // end shares what is left between pairs of faces.
+    // end shares what is left between pairs of faces. A move reads the floor's four sides for a
+    // bevel, five units, and the floor and what is beside it for a slide, 19 units
+    // (the pick, the cap, 4 uses of 2 faces each, and 5 faces). Past a bore a Boolean that keeps
+    // one side of a cut is made, which looks through its sections for a ring's strip: one unit for
+    // up to 64 looks (PF9842).
+    // Each move also checks the flat rim: one pick, one cap and four edges.
+    // An offset looks for rounds that rest on an edge along the floor, 5 units: the pick and its 4 uses,
+    // and past its uses for one a hole parts from it, 4.
+    // Each reads for a second stop passed after it (row PF11267): 18 units, or 27.
+    // Both read what the move closes on the way: 85, and 53 for a pocket.
     let pinned = [
-        ("slot past a bore", "offset", 765, 14),
-        ("slot past a bore", "move", 1066, 6),
-        ("pocket past a bore", "offset", 474, 20),
-        ("pocket past a bore", "move", 715, 0),
-        ("slot over a bore", "offset", 580, 0),
-        ("slot over a bore", "move", 681, 0),
-        ("slot", "offset", 662, 0),
-        ("slot", "move", 378, 0),
+        ("slot past a bore", "offset", 797, 0),
+        ("slot past a bore", "move", 1149, 0),
+        ("pocket past a bore", "offset", 563, 2),
+        ("pocket past a bore", "move", 880, 0),
+        ("slot over a bore", "offset", 499, 0),
+        ("slot over a bore", "move", 680, 0),
+        ("slot", "offset", 626, 0),
+        ("slot", "move", 376, 0),
     ];
     assert_eq!(costs, pinned);
 }

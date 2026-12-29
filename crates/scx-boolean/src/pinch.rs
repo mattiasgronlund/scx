@@ -51,6 +51,7 @@ use scx_num::frame::Sense;
 use scx_num::interval::Ivl;
 use scx_num::units::Accuracy;
 use scx_num::vector3d::{Point3, Vec3};
+use scx_nurbs_surface::ParamAxis;
 use scx_surface::Surface;
 
 use crate::error::{BooleanDefect, BooleanError, BooleanUnsupported};
@@ -833,11 +834,19 @@ fn reach(
         if face.side_of_cell(part) == Some(UvSide::Outside) {
             continue;
         }
-        let Some(at) = face.surface().along(n, part) else {
+        // (read past a side where a partial may step: a ridge there has a slope of one sign over
+        // the part on either side of it, PF10912)
+        let s = face.surface();
+        let read = s.past_steps(part, uv);
+        let Some(at) = s.along(n, read.uv) else {
             return Ok(None);
         };
         let (a, b) = side(at.range.lo, at.range.hi, wide);
-        if ((above || !a) && (below || !b)) || excludes(at.du) || excludes(at.dv) {
+        let (du, dv) = (
+            read.told(ParamAxis::U, at.du),
+            read.told(ParamAxis::V, at.dv),
+        );
+        if ((above || !a) && (below || !b)) || excludes(du) || excludes(dv) {
             continue;
         }
         if depth == REACH_DEPTH {
