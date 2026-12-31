@@ -708,11 +708,8 @@ impl Bernstein2 {
     /// reparametrised to `[0, 1]` (de Casteljau).
     #[must_use]
     pub fn split_v(&self, t: f64) -> (Self, Self) {
-        let mut left = Vec::with_capacity(self.c.len());
-        let mut right = Vec::with_capacity(self.c.len());
-        for row in self.rows() {
-            split_1d_into(row, t, &mut left, &mut right);
-        }
+        let (mut left, mut right) = (self.c.clone(), self.c.clone());
+        halve_rows(&mut left, &mut right, self.dv + 1, t);
         (
             Self {
                 du: self.du,
@@ -727,30 +724,11 @@ impl Bernstein2 {
         )
     }
 
-    /// The two halves split at `t` of the first parameter: [`split_1d_into`]'s levels run
-    /// on whole rows, each coefficient by the same arithmetic as down its column, so the
-    /// same bits as splitting the transpose along `v`.
+    /// The two halves split at `t` of the first parameter, each reparametrised to `[0, 1]`.
     #[must_use]
     pub fn split_u(&self, t: f64) -> (Self, Self) {
-        let w = self.dv + 1;
-        let mut left = Vec::with_capacity(self.c.len());
-        let mut right = self.c.clone();
-        for k in 0..=self.du {
-            if k > 0 {
-                for i in 0..=self.du - k {
-                    for j in 0..w {
-                        let (a, b) = (
-                            right.get(i * w + j).copied().unwrap_or(0.0),
-                            right.get((i + 1) * w + j).copied().unwrap_or(0.0),
-                        );
-                        if let Some(x) = right.get_mut(i * w + j) {
-                            *x = (1.0 - t) * a + t * b;
-                        }
-                    }
-                }
-            }
-            left.extend_from_slice(right.get(..w).unwrap_or(&[]));
-        }
+        let (mut left, mut right) = (self.c.clone(), self.c.clone());
+        halve_columns(&mut left, &mut right, self.dv + 1, t);
         (
             Self {
                 du: self.du,
@@ -813,39 +791,7 @@ impl Bernstein2 {
     /// the answer undecided unless another refutes.
     #[must_use]
     pub fn nonneg(&self, eps: f64, depth: usize) -> Nonneg {
-        let c = &self.c;
-        let last = c.len().saturating_sub(1);
-        let corners = [0, self.dv, self.du * (self.dv + 1), last];
-        if corners.iter().any(|&i| c.get(i).is_some_and(|&x| x < -eps)) {
-            return Nonneg::Refuted;
-        }
-        // the first least coefficient by `<`
-        let least =
-            c.iter().skip(1).fold(
-                c.first().copied().unwrap_or(0.0),
-                |m, &x| {
-                    if x < m { x } else { m }
-                },
-            );
-        if least >= -eps {
-            return Nonneg::Proved;
-        }
-        let Some(depth) = depth.checked_sub(1) else {
-            return Nonneg::Undecided;
-        };
-        let (low, high) = self.split_u(0.5);
-        let mut out = Nonneg::Proved;
-        for half in [low, high] {
-            let (a, b) = half.split_v(0.5);
-            for piece in [a, b] {
-                match piece.nonneg(eps, depth) {
-                    Nonneg::Refuted => return Nonneg::Refuted,
-                    Nonneg::Undecided => out = Nonneg::Undecided,
-                    Nonneg::Proved => {}
-                }
-            }
-        }
-        out
+        nonneg(&self.c, self.dv + 1, eps, depth)
     }
 
     /// The determinant of a 3 x 3 matrix of polynomials, by its first row:
@@ -963,32 +909,85 @@ impl Algebra for Bernstein2 {
     }
 }
 
-/// de Casteljau's halves of the Bernstein coefficients `c` at `t`.
-fn split_1d_into(c: &[f64], t: f64, left: &mut Vec<f64>, right: &mut Vec<f64>) {
-    // The levels run in place over the right half's slots: level `k` writes its values over
-    // the first `n - k`, so the slot `n - 1 - k` keeps level `k`'s last value, which is the
-    // right half's coefficient there; the left half takes each level's first. Each value is
-    // `(1 - t) a + t b` of the level before, as a level built anew from it.
-    let start = right.len();
-    right.extend_from_slice(c);
-    let Some(w) = right.get_mut(start..) else {
-        return;
+/// [`Bernstein2::nonneg`] of the coefficients `c`, the rows `w` long.
+fn nonneg(c: &[f64], w: usize, eps: f64, depth: usize) -> Nonneg {
+    let last = c.len().saturating_sub(1);
+    let corners = [0, w - 1, c.len().saturating_sub(w), last];
+    if corners.iter().any(|&i| c.get(i).is_some_and(|&x| x < -eps)) {
+        return Nonneg::Refuted;
+    }
+    // the first least coefficient by `<`
+    let least = c.iter().skip(1).fold(
+        c.first().copied().unwrap_or(0.0),
+        |m, &x| {
+            if x < m { x } else { m }
+        },
+    );
+    if least >= -eps {
+        return Nonneg::Proved;
+    }
+    let Some(depth) = depth.checked_sub(1) else {
+        return Nonneg::Undecided;
     };
-    let n = w.len();
-    for k in 0..n {
-        if k > 0 {
-            for i in 0..n - k {
-                let (a, b) = (
-                    w.get(i).copied().unwrap_or(0.0),
-                    w.get(i + 1).copied().unwrap_or(0.0),
-                );
-                if let Some(x) = w.get_mut(i) {
-                    *x = (1.0 - t) * a + t * b;
-                }
+    let (mut low, mut high, mut left) = (c.to_vec(), c.to_vec(), c.to_vec());
+    halve_columns(&mut low, &mut high, w, 0.5);
+    let mut out = Nonneg::Proved;
+    for right in [&mut low, &mut high] {
+        halve_rows(&mut left, right, w, 0.5);
+        for piece in [&left, &*right] {
+            match nonneg(piece, w, eps, depth) {
+                Nonneg::Refuted => return Nonneg::Refuted,
+                Nonneg::Undecided => out = Nonneg::Undecided,
+                Nonneg::Proved => {}
             }
         }
-        if let Some(&first) = w.first() {
-            left.push(first);
+    }
+    out
+}
+
+/// de Casteljau's halves at `t` of each row of `right`, the rows `w` long: `right` becomes the
+/// upper halves, `left` (of the same length, its values not read) the lower ones.
+fn halve_rows(left: &mut [f64], right: &mut [f64], w: usize, t: f64) {
+    // The levels run in place over a row of `right`: level `k` writes its values over the first
+    // `w - k`, so the slot `w - 1 - k` keeps level `k`'s last value, which is the upper half's
+    // coefficient there; the lower half takes each level's first. Each value is
+    // `(1 - t) a + t b` of the level before.
+    let s = 1.0 - t;
+    for (low, row) in left.chunks_mut(w).zip(right.chunks_mut(w)) {
+        for (k, slot) in low.iter_mut().enumerate() {
+            if k > 0 {
+                let level = row.get_mut(..w - k + 1).unwrap_or(&mut []);
+                for i in 1..level.len() {
+                    if let Some([a, b]) = level.get_mut(i - 1..=i) {
+                        *a = s * *a + t * *b;
+                    }
+                }
+            }
+            *slot = row.first().copied().unwrap_or(0.0);
+        }
+    }
+}
+
+/// [`halve_rows`] of each column of `right`: the same levels run on whole rows, each
+/// coefficient by the same arithmetic as along a row.
+fn halve_columns(left: &mut [f64], right: &mut [f64], w: usize, t: f64) {
+    let s = 1.0 - t;
+    let mut len = right.len();
+    for (k, low) in left.chunks_mut(w).enumerate() {
+        if k > 0 {
+            let mut rows = right.get_mut(..len).unwrap_or(&mut []).chunks_mut(w);
+            if let Some(mut a) = rows.next() {
+                for b in rows {
+                    for (x, &y) in a.iter_mut().zip(&*b) {
+                        *x = s * *x + t * y;
+                    }
+                    a = b;
+                }
+            }
+            len -= w;
+        }
+        for (slot, &x) in low.iter_mut().zip(&*right) {
+            *slot = x;
         }
     }
 }
