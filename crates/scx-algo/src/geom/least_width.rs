@@ -575,7 +575,9 @@ impl Search {
             }
             let least = self.ways.range(&corners, shortest, mean)[0];
             known.at_least = known.at_least.max(least);
-            if known.at_least > best || known.width - known.at_least <= 0.5 * self.accuracy {
+            if self.past(known.at_least, best)
+                || known.width - known.at_least <= 0.5 * self.accuracy
+            {
                 break;
             }
             way = self.ways.mean(&corners, columns);
@@ -583,6 +585,13 @@ impl Search {
             cuts.retain(|_| used.next().is_some_and(|w| *w > 0.0));
         }
         Ok(known)
+    }
+
+    /// Whether a cell with the bound `at_least` has no way as narrow as `best`. The two are rounded
+    /// each its own way: only a bound past `best` by more than the rounding tells it. The cell of the
+    /// narrowest way stays.
+    fn past(&self, at_least: f64, best: f64) -> bool {
+        at_least > best + self.rounding
     }
 
     /// The two halves of `cell`, cut across its longest side.
@@ -629,9 +638,6 @@ impl Search {
         stop: &Stop,
     ) -> Result<(f64, Vec<Known>), NoWidth> {
         let mut best = f64::INFINITY;
-        // `best` and the bounds are rounded each its own way: only a bound past `best` by more than
-        // the rounding tells that a cell has no way as narrow. The cell of the narrowest way stays
-        let past = |at_least: f64, best: f64| at_least > best + self.rounding;
         let mut done: Vec<Known> = Vec::new();
         let mut open: BinaryHeap<Open> = BinaryHeap::new();
         let mut made = 0;
@@ -662,7 +668,7 @@ impl Search {
                 let at_least = known.at_least.max(over.at_least);
                 let known = Known { at_least, ..known };
                 best = best.min(known.width);
-                if past(known.at_least, best) {
+                if self.past(known.at_least, best) {
                     continue;
                 }
                 if known.width - known.at_least <= self.accuracy || cell.halvings >= MAX_HALVINGS {
@@ -672,13 +678,13 @@ impl Search {
                     open.push(Open { known, made, cell });
                 }
             }
-            let Some(o) = open.pop().filter(|o| !past(o.known.at_least, best)) else {
+            let Some(o) = open.pop().filter(|o| !self.past(o.known.at_least, best)) else {
                 break;
             };
             let halves = Self::halves(&o.cell).into_iter().flatten();
             next = halves.map(|c| (c, o.known)).collect();
         }
-        done.retain(|k| !past(k.at_least, best));
+        done.retain(|k| !self.past(k.at_least, best));
         let least = done.iter().map(|k| k.at_least).fold(best, f64::min);
         done.retain(|k| k.width <= best + self.accuracy + self.rounding);
         Ok((least, done))

@@ -571,6 +571,29 @@ fn points_on_a_grid_are_as_wide_as_the_narrowest_way_however_the_bounds_round() 
     }
 }
 
+/// Two equal triangles, one turned by 60 degrees and 2 above the other: several ways are as narrow.
+/// The bounds of their cells differ by rounding only, and no cell is halved for that.
+#[test]
+fn ways_that_are_as_narrow_by_rounding_cost_no_more_halves() {
+    let points: Vec<_> = (0..6)
+        .map(|i| {
+            let t = TAU * f64::from(i) / 6.0;
+            p(t.cos(), t.sin(), if i % 2 == 0 { -1.0 } else { 1.0 })
+        })
+        .collect();
+    let mut budget = Budget::new(1_000);
+    let w = least_width(
+        &points,
+        UnitVec3::Z,
+        Facing::Any,
+        1e-10,
+        &mut budget,
+        &Stop::new(),
+    )
+    .unwrap();
+    is(w, free_truth(&points));
+}
+
 #[test]
 fn no_budget_names_a_width_that_no_planes_have() {
     // games on these have squares whose weights are rounding alone
