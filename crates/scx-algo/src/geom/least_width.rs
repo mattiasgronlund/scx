@@ -54,20 +54,20 @@ pub struct LeastWidth {
     pub width: f64,
     /// No two planes that may face as asked and hold the points are nearer to each other, proved.
     /// Below [`Self::width`] by no more than the accuracy asked for, or twice the rounding where that
-    /// is more, and seven times the rounding besides (four times for planes that face any way). Only
-    /// a cell halved as often as the search goes, 96 times, has no such limit.
+    /// is more, and seven times the rounding besides (four times for planes that face any way).
     pub at_least: f64,
-    /// The part of each bound that is allowance for rounding, `2.1e-12` for a set 100 across.
+    /// The part of each bound that is allowance for rounding, `2.1e-12` for a set that reaches 100
+    /// from its middle.
     pub rounding: f64,
     /// The way the planes face, on the side of the way given.
     pub normal: UnitVec3,
     /// A point of the plane halfway between them, to the rounding of its coordinates.
     pub middle: Point3,
     /// Whether planes were found that face a way more than a thousandth of a radian from
-    /// [`Self::normal`] and are as narrow to within the accuracy. Of the ways found the one nearest to
-    /// the way given is the answer then (of two just as near, either), and the width is what it is
-    /// whichever it is. `false` is no proof that there are none: the search ends once the width is
-    /// known.
+    /// [`Self::normal`] and are as narrow to within the accuracy and the rounding. Of the ways
+    /// found the one nearest to the way given is the answer then (of two just as near, either), and
+    /// the width is what it is whichever it is. `false` is no proof that there are none: the search
+    /// ends once the width is known.
     pub tied: bool,
 }
 
@@ -620,7 +620,8 @@ impl Search {
         }
     }
 
-    /// The least bound over all ways, and every way found that is as narrow to within the accuracy.
+    /// The least bound over all ways, and every way found that is as narrow to within the accuracy
+    /// and the rounding.
     fn run(
         &self,
         cells: Vec<Cell>,
@@ -690,9 +691,10 @@ impl Search {
 /// The answer is two proved bounds, all rounding included: planes [`LeastWidth::width`] apart do hold
 /// the points, and none nearer than [`LeastWidth::at_least`] do. A zone of a size not below
 /// `width` holds the points and a zone smaller than `at_least` does not; between the two the points
-/// are too near the limit to tell. `accuracy` is how far apart the two may be, in the points' unit
-/// (the rounding comes on top, see [`LeastWidth::at_least`]). It is the least of all
-/// ways the planes may face, not of those near `normal`.
+/// are too near the limit to tell. For planes that turn about an axis, the first of these needs
+/// three times the rounding more (see [`LeastWidth::width`]). `accuracy` is how far apart the two
+/// may be, in the points' unit (the rounding comes on top, see [`LeastWidth::at_least`]). It is the
+/// least of all ways the planes may face, not of those near `normal`.
 ///
 /// The order of the points changes nothing, and points given twice only what the budget pays. A set that is turned or moved
 /// has the same width to within the two bounds.

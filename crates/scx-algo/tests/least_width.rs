@@ -40,9 +40,10 @@ fn ask(points: &[Point3], normal: UnitVec3, facing: Facing) -> LeastWidth {
         &Stop::new(),
     );
     let w = w.unwrap();
+    let besides = if facing == Facing::Any { 4.0 } else { 7.0 };
     assert!(
         w.at_least <= w.width
-            && w.width - w.at_least <= NEAR.max(2.0 * w.rounding) + 2.0 * w.rounding
+            && w.width - w.at_least <= NEAR.max(2.0 * w.rounding) + besides * w.rounding
     );
     // the planes given do hold the points
     let far = points
