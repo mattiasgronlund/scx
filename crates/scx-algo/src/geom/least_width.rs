@@ -55,7 +55,7 @@ pub struct LeastWidth {
     /// Below [`Self::width`] by no more than twice the rounding and the accuracy asked for, or twice
     /// the rounding again where that is more.
     pub at_least: f64,
-    /// The part of each bound that is allowance for rounding, `1.4e-12` for a set 100 across.
+    /// The part of each bound that is allowance for rounding, `2.1e-12` for a set 100 across.
     pub rounding: f64,
     /// The way the planes face, on the side of the way given.
     pub normal: UnitVec3,
@@ -140,9 +140,10 @@ impl fmt::Display for NoWidth {
 impl std::error::Error for NoWidth {}
 
 /// The rounding allowed for, in units of `f64::EPSILON` times the distance of the farthest point
-/// from the middle of the set. A point's place along a way comes from a difference, a unit frame and
-/// a product of three terms, within 20 of them; a difference of two and a mean of such, within 60.
-pub const WIDTH_ROUNDINGS: f64 = 64.0;
+/// from the middle of the set. A mean of differences of two points along a way of the search is
+/// within 43 of them. A way about an axis is itself rounded, as the axis and the way given are:
+/// that adds at most 52.
+pub const WIDTH_ROUNDINGS: f64 = 96.0;
 
 /// The rounding of a set so small that the squares of its sizes are no doubles.
 const SMALLEST: f64 = 1e-150;
