@@ -444,11 +444,13 @@ fn game(m: &[V], columns: usize) -> (Vec<f64>, V) {
             let by_row = co.map(|x| x[0] + x[1] + x[2]);
             let by_column =
                 [0, 1, 2].map(|j: usize| co.iter().filter_map(|x| x.get(j)).sum::<f64>());
-            let whole: f64 = by_row.iter().sum();
-            // weights are of one sign: means of the rows or the columns
+            // weights are of one sign: means of the rows or the columns. Each is shared by its own
+            // sum: the two differ by their rounding, and where the square is singular that is all
+            // there is of them, so weights of 0 would pass as a mean and name no way
             let shares = |w: V| {
+                let whole: f64 = w.iter().sum();
                 let w = w.map(|x| x / whole);
-                w.iter().all(|x| *x >= 0.0).then_some(w)
+                (whole.is_finite() && w.iter().all(|x| *x >= 0.0)).then_some(w)
             };
             if let Some(w) = shares(by_row) {
                 let mut full = vec![0.0; rows];
@@ -623,6 +625,9 @@ impl Search {
         stop: &Stop,
     ) -> Result<(f64, Vec<Known>), NoWidth> {
         let mut best = f64::INFINITY;
+        // `best` and the bounds are rounded each its own way: only a bound past `best` by more than
+        // the rounding tells that a cell has no way as narrow. The cell of the narrowest way stays
+        let past = |at_least: f64, best: f64| at_least > best + self.rounding;
         let mut done: Vec<Known> = Vec::new();
         let mut open: BinaryHeap<Open> = BinaryHeap::new();
         let mut made = 0;
@@ -653,7 +658,7 @@ impl Search {
                 let at_least = known.at_least.max(over.at_least);
                 let known = Known { at_least, ..known };
                 best = best.min(known.width);
-                if known.at_least > best {
+                if past(known.at_least, best) {
                     continue;
                 }
                 if known.width - known.at_least <= self.accuracy || cell.halvings >= MAX_HALVINGS {
@@ -663,15 +668,15 @@ impl Search {
                     open.push(Open { known, made, cell });
                 }
             }
-            let Some(o) = open.pop().filter(|o| o.known.at_least <= best) else {
+            let Some(o) = open.pop().filter(|o| !past(o.known.at_least, best)) else {
                 break;
             };
             let halves = Self::halves(&o.cell).into_iter().flatten();
             next = halves.map(|c| (c, o.known)).collect();
         }
-        done.retain(|k| k.at_least <= best);
+        done.retain(|k| !past(k.at_least, best));
         let least = done.iter().map(|k| k.at_least).fold(best, f64::min);
-        done.retain(|k| k.width <= best + self.accuracy);
+        done.retain(|k| k.width <= best + self.accuracy + self.rounding);
         Ok((least, done))
     }
 }

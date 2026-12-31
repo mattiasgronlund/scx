@@ -126,7 +126,7 @@ fn turned_truth(points: &[Point3], n: UnitVec3, axis: UnitVec3) -> f64 {
         for b in &d[..i] {
             let [h, u, v] = [0, 1, 2].map(|k| a[k] - b[k]);
             let (size, at) = (u.hypot(v), v.atan2(u));
-            if h.abs() <= size {
+            if size > 0.0 && h.abs() <= size {
                 let off = (-h / size).acos();
                 met(at + off);
                 met(at - off);
@@ -541,5 +541,75 @@ fn a_way_that_leans_by_next_to_nothing_is_searched_over_its_turns() {
                 "{lean}: {met} {w:?}"
             );
         }
+    }
+}
+
+#[test]
+fn points_on_a_grid_are_as_wide_as_the_narrowest_way_however_the_bounds_round() {
+    // many ways of a grid's points are as narrow, and the two bounds of one often meet to a bit
+    let mut seed = 64;
+    for round in 0..600 {
+        let (steps, step) = [(3.0, 1.0), (40.0, 0.1), (8.0, 5.0)][round % 3];
+        let mut at = || (0.5 * (random(&mut seed) + 1.0) * steps).floor() * step;
+        let points: Vec<Point3> = (0..4 + round % 5).map(|_| p(at(), at(), at())).collect();
+        let truth = free_truth(&points);
+        // else all on one line
+        if truth.is_finite() {
+            is(ask(&points, UnitVec3::Z, Facing::Any), truth);
+        }
+        let axis = UnitVec3::X;
+        if differences(&points)
+            .iter()
+            .any(|d| d.cross(*axis) != Vec3::ZERO)
+        {
+            is(
+                ask(&points, UnitVec3::Z, Facing::About(axis)),
+                turned_truth(&points, UnitVec3::Z, axis),
+            );
+        }
+    }
+}
+
+#[test]
+fn no_budget_names_a_width_that_no_planes_have() {
+    // games on these have squares whose weights are rounding alone
+    let sets = [
+        [
+            [0, 0, 0],
+            [-1, 1, -1],
+            [1, -1, -1],
+            [-1, -1, -1],
+            [-1, 0, 0],
+        ],
+        [[-1, -1, -1], [-1, 1, -1], [-1, 1, 1], [1, 0, 0], [1, 0, 0]],
+    ];
+    for set in sets {
+        let points = set.map(|q| q.map(f64::from)).map(|[x, y, z]| p(x, y, z));
+        let truth = free_truth(&points);
+        let mut whole = false;
+        for limit in 0..2000 {
+            let mut budget = Budget::new(limit);
+            let w = least_width(
+                &points,
+                UnitVec3::Z,
+                Facing::Any,
+                1e-3,
+                &mut budget,
+                &Stop::new(),
+            );
+            let (at_least, at_most) = match w {
+                Ok(w) => (w.at_least, w.width),
+                Err(NoWidth::Exhausted {
+                    at_least, at_most, ..
+                }) => (at_least, at_most),
+                Err(e) => panic!("{limit}: {e:?}"),
+            };
+            assert!(
+                at_least <= truth && truth <= at_most,
+                "{limit}: {truth} not in {at_least} to {at_most}"
+            );
+            whole |= w.is_ok();
+        }
+        assert!(whole);
     }
 }
