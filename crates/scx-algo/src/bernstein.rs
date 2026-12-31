@@ -117,7 +117,7 @@ const fn invalid(reason: Invalid) -> NumError {
 }
 
 /// [`Bernstein2::mul_within`] of two bicubics scaled by their binomials
-/// ([`Bernstein2::bicubic`]): the same sums in the same order as [`accumulate`] (`a`'s row,
+/// ([`Bernstein2::bicubic`]): the same sums in the same order as [`accumulate_any`] (`a`'s row,
 /// `b`'s row, `a`'s column), in arrays of the known sizes, then over the product's
 /// binomials; the coefficients row by row (row SD157: the patches a NURBS inversion bounds
 /// are bicubic, and the general loop's slices and allocations were most of its work).
@@ -146,21 +146,22 @@ fn bicubic_product(a: &[[f64; 4]; 4], b: &[[f64; 4]; 4]) -> Vec<f64> {
     flat
 }
 
-/// [`Bernstein2::mul_within`]'s sums for `other`'s rows `N` long: `a`'s rows `wa` long into
-/// `out`'s `w` long, each coefficient's terms in `a`'s order (`a`'s row, then its column).
-fn accumulate<const N: usize>(a: &[f64], b: &[f64], (wa, w): (usize, usize), out: &mut [f64]) {
-    if wa == 0 {
-        return;
-    }
-    for (ia, ra) in a.chunks_exact(wa).enumerate() {
-        for (ib, rb) in b.as_chunks::<N>().0.iter().enumerate() {
-            let row = (ia + ib) * w;
-            let Some(dst) = out.get_mut(row..row + w) else {
-                continue;
-            };
-            for (ja, &x) in ra.iter().enumerate() {
-                let Some(slots) = dst
-                    .get_mut(ja..ja + N)
+/// [`Bernstein2::mul_within`]'s sums for `b`'s rows `N` long: `a`'s coefficients times their
+/// binomials, each times all of `b` (scaled already), into `out`'s rows `w` long. The terms of
+/// a coefficient of the product come in `a`'s order, row by row.
+// perf: `b`'s rows run inside `a`'s columns. With these two loops the other way round, a run
+// of `out` overlaps the run written just before it, and its read waits for that write.
+// Inlined, the loops lose that the slices are apart, and take up to 1.7 times as long.
+#[inline(never)]
+fn accumulate<const N: usize>(a: &Bernstein2, b: &[f64], w: usize, out: &mut [f64]) {
+    let (bu, bv) = (binomials(a.du), binomials(a.dv));
+    for (ia, (ra, &bi)) in a.rows().zip(bu).enumerate() {
+        for (ja, (&x, &bj)) in ra.iter().zip(bv).enumerate() {
+            let x = x * bi * bj;
+            for (ib, rb) in b.as_chunks::<N>().0.iter().enumerate() {
+                let at = (ia + ib) * w + ja;
+                let Some(slots) = out
+                    .get_mut(at..at + N)
                     .and_then(|s| <&mut [f64; N]>::try_from(s).ok())
                 else {
                     continue;
@@ -173,7 +174,9 @@ fn accumulate<const N: usize>(a: &[f64], b: &[f64], (wa, w): (usize, usize), out
     }
 }
 
-/// [`accumulate`] for `other`'s rows of any length `wb`.
+/// [`accumulate`] for `b`'s rows of any length `wb` and `a`'s rows `wa` long, `a` scaled too.
+// perf: `b`'s rows run outside `a`'s columns here, as these rows are long: the wait for the
+// run before is then a small part, and all of `b` at each column would leave the first cache.
 fn accumulate_any(a: &[f64], b: &[f64], (wa, wb, w): (usize, usize, usize), out: &mut [f64]) {
     if wa == 0 || wb == 0 {
         return;
@@ -455,36 +458,34 @@ impl Bernstein2 {
                 return Self::new_within(du, dv, bicubic_product(&a, &b), bound);
             }
         }
-        // each factor's coefficients times their binomials, once: `(c C(du, i)) C(dv, j)`,
-        // the same products in the same order as scaling at every use, so the same bits
-        // (into one allocation of the known size: collected from a flattened iterator it
-        // grew by reallocation, about a sixth of the product's work, SD48)
-        // (each binomial row read once, the same values as `binomial`)
+        // a factor's coefficients times their binomials: `(c C(du, i)) C(dv, j)`
         let scaled = |f: &Self| -> Vec<f64> {
             let (bu, bv) = (binomials(f.du), binomials(f.dv));
-            let mut out = Vec::with_capacity(f.c.len());
-            for (r, &bi) in f.rows().zip(bu) {
-                out.extend(r.iter().zip(bv).map(|(&x, &bj)| x * bi * bj));
+            let mut out = f.c.clone();
+            for (row, &bi) in out.chunks_mut(f.dv + 1).zip(bu) {
+                for (x, &bj) in row.iter_mut().zip(bv) {
+                    *x = *x * bi * bj;
+                }
             }
             out
         };
-        let a = scaled(self);
-        // a square's factors are one: scaled once
-        let b_own;
-        let b = if core::ptr::eq(self, other) {
-            &a
-        } else {
-            b_own = scaled(other);
-            &b_own
-        };
         let (wa, wb, w) = (self.dv + 1, other.dv + 1, dv + 1);
+        let b = scaled(other);
         let mut out = vec![0.0; (du + 1) * w];
         match wb {
-            2 => accumulate::<2>(&a, b, (wa, w), &mut out),
-            3 => accumulate::<3>(&a, b, (wa, w), &mut out),
-            4 => accumulate::<4>(&a, b, (wa, w), &mut out),
-            5 => accumulate::<5>(&a, b, (wa, w), &mut out),
-            _ => accumulate_any(&a, b, (wa, wb, w), &mut out),
+            2 => accumulate::<2>(self, &b, w, &mut out),
+            3 => accumulate::<3>(self, &b, w, &mut out),
+            4 => accumulate::<4>(self, &b, w, &mut out),
+            5 => accumulate::<5>(self, &b, w, &mut out),
+            6 => accumulate::<6>(self, &b, w, &mut out),
+            7 => accumulate::<7>(self, &b, w, &mut out),
+            8 => accumulate::<8>(self, &b, w, &mut out),
+            9 => accumulate::<9>(self, &b, w, &mut out),
+            10 => accumulate::<10>(self, &b, w, &mut out),
+            11 => accumulate::<11>(self, &b, w, &mut out),
+            12 => accumulate::<12>(self, &b, w, &mut out),
+            13 => accumulate::<13>(self, &b, w, &mut out),
+            _ => accumulate_any(&scaled(self), &b, (wa, wb, w), &mut out),
         }
         let (bu, bv) = (binomials(du), binomials(dv));
         for (row, &bi) in out.chunks_mut(w).zip(bu) {
