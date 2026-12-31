@@ -48,12 +48,14 @@ pub enum Facing {
 /// The narrowest pair of planes ([`least_width`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LeastWidth {
-    /// The points lie between two planes facing [`Self::normal`] this far apart, proved: the least
-    /// width is no more.
+    /// The points lie between two planes facing [`Self::normal`] this far apart, proved. The least
+    /// width is no more, but for planes that turn about an axis: there the way is itself rounded, and
+    /// it is no more than this and three times the rounding.
     pub width: f64,
     /// No two planes that may face as asked and hold the points are nearer to each other, proved.
-    /// Below [`Self::width`] by no more than twice the rounding and the accuracy asked for, or twice
-    /// the rounding again where that is more.
+    /// Below [`Self::width`] by no more than the accuracy asked for, or twice the rounding where that
+    /// is more, and seven times the rounding besides (four times for planes that face any way). Only
+    /// a cell halved as often as the search goes, 96 times, has no such limit.
     pub at_least: f64,
     /// The part of each bound that is allowance for rounding, `2.1e-12` for a set 100 across.
     pub rounding: f64,
@@ -689,7 +691,7 @@ impl Search {
 /// the points, and none nearer than [`LeastWidth::at_least`] do. A zone of a size not below
 /// `width` holds the points and a zone smaller than `at_least` does not; between the two the points
 /// are too near the limit to tell. `accuracy` is how far apart the two may be, in the points' unit
-/// (the rounding, [`LeastWidth::rounding`], comes on top on both sides). It is the least of all
+/// (the rounding comes on top, see [`LeastWidth::at_least`]). It is the least of all
 /// ways the planes may face, not of those near `normal`.
 ///
 /// The order of the points changes nothing, and points given twice only what the budget pays. A set that is turned or moved
